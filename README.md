@@ -661,7 +661,10 @@ the program for each machine in turn, each in its own folder under `results/tool
 and `data/` there), and reads the Markdown report into an ordinary `results/quality-<time>.json`.
 
 The table shows **PASSED**, **PASS OR PARTIAL**, and **POINTS**, tool-eval-bench's own score (pass 2, partial 1, fail 0),
-then its categories in points, its rating, the median time per turn and any safety warning. `--models` asks the same
+then its categories in points, its rating, the median time per turn and any safety warning. With two or more trials it
+also gives **Pass@k** (scenarios passed at least once: what the model can do) and **Pass^k** (passed every time: what you
+can count on), the gap between them, and which scenarios never passed, were always partial, or were flaky (failed in
+some trials only). All of it is saved in the results file. `--models` asks the same
 address under several model names, so one LiteLLM entry can compare a model's roles (thinking off, low, high). The
 machine's `apiKey` is passed as `--api-key` and never printed. tool-eval-bench sets its own temperature (0) and does not
 send a machine's `extraBody`; `--no-think` switches thinking off. With `--trials`, every report it writes is read, and

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { parseQualityArgs } from "../../src/quality/cli.ts";
 import { FETCH_ALL_IDS, QUALITY_SUITE_IDS, SUITES } from "../../src/quality/suites.ts";
 import {
-  findReports, parseToolEvalArgs, readReport, readReports, reportsToQuality, showCommand, summaryLines, tableUnder, toolEvalCommand, toolEvalFile,
+  findReports, parseToolEvalArgs, readReport, readReports, reliability, reportsToQuality, showCommand, summaryLines, tableUnder, toolEvalCommand, toolEvalFile,
 } from "../../src/quality/tooleval.ts";
 import type { ToolEvalArgs } from "../../src/quality/tooleval.ts";
 import type { RaceConfig } from "../../src/types.ts";
@@ -154,5 +154,40 @@ describe("tool-eval-bench: results file", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("tool-eval-bench: across trials", () => {
+  // The per-trial results of a real full run (qwen via LiteLLM, 69 scenarios, 3 trials), from tool-eval-bench's own cross-trial summary.
+  const icon: Record<string, string> = { "✅": "✅ pass", "⚠️": "⚠️ partial", "❌": "❌ fail" };
+  const trialReports = async () => {
+    const rows = (await read("qwen-full-3-trials.txt")).trim().split("\n").map((l) => l.split("|").map((c) => c.trim()).filter((c) => c !== ""));
+    return [1, 2, 3].map((t) => readReport(`# Tool-Call Benchmark — qwen\n\n## Scenario Results\n\n| ID | Title | Diff | Status | Points | Failure | Summary |\n|---|---|---|---|---|---|---|\n${rows.map((r) => `| ${r[0]} | x | ★ | ${icon[r[t]!]} | 0/2 | — | x |`).join("\n")}\n`)!);
+  };
+  test("Pass@3 and Pass^3 match tool-eval-bench's own summary (82.6% and 66.7%)", async () => {
+    const reports = await trialReports();
+    expect(reports.map((r) => r.scenarios.length)).toEqual([69, 69, 69]);
+    const r = reliability(reports)!;
+    expect(r.trials).toBe(3);
+    expect(r.scenarios).toBe(69);
+    expect((r.passAtK * 100).toFixed(1)).toBe("82.6");
+    expect((r.passHatK * 100).toFixed(1)).toBe("66.7");
+    expect(r.neverPasses).toEqual(["TC-07", "TC-34", "TC-38", "TC-43", "TC-59", "TC-62"]);
+    expect(r.alwaysPartial).toEqual(["TC-25", "TC-37", "TC-57", "TC-68", "TC-69"]);
+    expect(r.flaky.map((f) => f.id)).toEqual(["TC-41", "TC-42", "TC-51", "TC-58", "TC-60"]);
+    expect(r.flaky.find((f) => f.id === "TC-58")!.results).toEqual(["fail", "partial", "fail"]);
+  });
+  test("saved in the results file and printed; nothing with one trial", async () => {
+    const reports = (await trialReports()).map((report, i) => ({ file: join(FIX, `t${i}.md`), report }));
+    const file = toolEvalFile({ config: { lanes: [{ label: "LiteLLM (qwen)", baseUrl: "", model: "qwen" }] } as unknown as RaceConfig, laneIds: ["lane-0"], reports: [reports], args: argsOf([]), now: new Date(0) });
+    expect(file.options).toMatchObject({ "trials:lane-0": 3, "passAtK:lane-0": 82.6, "passHatK:lane-0": 66.7, "neverPasses:lane-0": "TC-07, TC-34, TC-38, TC-43, TC-59, TC-62" });
+    expect(String(file.options!["flaky:lane-0"])).toContain("TC-41 (fail, pass, pass)");
+    const text = summaryLines(file, [reports]).join("\n");
+    expect(text).toContain("over 3 trials: Pass@3 82.6% (passed at least once), Pass^3 66.7% (passed every time), gap 15.9 points");
+    expect(text).toContain("never passed: TC-07, TC-34, TC-38, TC-43, TC-59, TC-62");
+    expect(text).toContain("always partial: TC-25, TC-37, TC-57, TC-68, TC-69");
+    expect(reliability([reports[0]!.report])).toBeNull();
+    const one = toolEvalFile({ config: { lanes: [{ label: "A", baseUrl: "", model: "qwen" }] } as unknown as RaceConfig, laneIds: ["lane-0"], reports: [[reports[0]!]], args: argsOf([]), now: new Date(0) });
+    expect(Object.keys(one.options!).some((k) => k.startsWith("passAtK"))).toBe(false);
   });
 });

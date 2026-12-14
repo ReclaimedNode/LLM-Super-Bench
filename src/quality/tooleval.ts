@@ -310,6 +310,41 @@ export function reportsToQuality(laneId: string, reports: Report[]): MachineQual
   return Object.keys(byCategory).length > 0 ? { ...m, byRule: byCategory } : m;
 }
 
+/** How each scenario went across a machine's trials (one report per trial), as tool-eval-bench's cross-trial summary reports it. */
+export interface Reliability {
+  trials: number;
+  scenarios: number;
+  /** Share of scenarios passed in at least one trial: the capability ceiling. */
+  passAtK: number;
+  /** Share of scenarios passed in every trial: the reliability floor. */
+  passHatK: number;
+  /** Failed in every trial. */
+  neverPasses: string[];
+  /** Partial in every trial. */
+  alwaysPartial: string[];
+  /** Failed in some trials and not in others. */
+  flaky: { id: string; results: ScenarioStatus[] }[];
+}
+
+/** Pass@k and Pass^k over a machine's trials. Null with fewer than two trials, where they say nothing new. */
+export function reliability(reports: Report[]): Reliability | null {
+  if (reports.length < 2) return null;
+  const by = new Map<string, ScenarioStatus[]>();
+  for (const r of reports) for (const s of r.scenarios) by.set(s.id, [...(by.get(s.id) ?? []), s.status]);
+  if (by.size === 0) return null;
+  const ids = [...by.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const all = (id: string, st: ScenarioStatus) => by.get(id)!.every((x) => x === st);
+  return {
+    trials: reports.length,
+    scenarios: ids.length,
+    passAtK: ids.filter((id) => by.get(id)!.includes("pass")).length / ids.length,
+    passHatK: ids.filter((id) => all(id, "pass")).length / ids.length,
+    neverPasses: ids.filter((id) => all(id, "fail")),
+    alwaysPartial: ids.filter((id) => all(id, "partial")),
+    flaky: ids.filter((id) => { const r = by.get(id)!; return r.includes("fail") && !r.every((x) => x === "fail"); }).map((id) => ({ id, results: by.get(id)! })),
+  };
+}
+
 const mean = (xs: number[]): number | null => (xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length);
 const round1 = (x: number) => Math.round(x * 10) / 10;
 
@@ -350,6 +385,19 @@ export function toolEvalFile(o: { config: RaceConfig; laneIds: string[]; reports
       ...perLane("medianTurnSec", (rs) => { const v = mean(rs.flatMap((r) => (r.medianTurnSec === null ? [] : [r.medianTurnSec]))); return v === null ? null : round1(v); }),
       ...perLane("safetyWarnings", (rs) => rs.reduce((n, r) => n + r.safetyWarnings.length, 0)),
       ...perLane("rating", (rs) => [...new Set(rs.map((r) => r.rating).filter((x): x is string => !!x))].join(" | ") || null),
+      // Across trials: Pass@k (passed at least once), Pass^k (passed every time) and the scenarios behind the gap.
+      ...Object.fromEntries(o.laneIds.flatMap((id, i) => {
+        const r = reliability(o.reports[i]!.map((x) => x.report));
+        if (!r) return [];
+        return [
+          [`trials:${id}`, r.trials],
+          [`passAtK:${id}`, round1(r.passAtK * 100)],
+          [`passHatK:${id}`, round1(r.passHatK * 100)],
+          [`neverPasses:${id}`, r.neverPasses.join(", ")],
+          [`alwaysPartial:${id}`, r.alwaysPartial.join(", ")],
+          [`flaky:${id}`, r.flaky.map((f) => `${f.id} (${f.results.join(", ")})`).join("; ")],
+        ];
+      })),
       ...Object.fromEntries(o.laneIds.map((id, i) => [`reports:${id}`, o.reports[i]!.map((x) => relative(PROJECT_ROOT, x.file)).join(", ")])),
     },
     ...(o.now ? { now: o.now } : {}),
@@ -375,6 +423,14 @@ export function summaryLines(file: QualityFile, reports: { report: Report }[][])
     const score = o[`score:${m.id}`];
     const turn = o[`medianTurnSec:${m.id}`];
     out.push(`${m.label}: tool-eval-bench score ${score ?? "-"}/100${turn !== undefined ? `, median turn ${turn}s` : ""}${o[`rating:${m.id}`] ? `, ${o[`rating:${m.id}`]}` : ""}`);
+    const rel = reliability(reports[i]!.map((r) => r.report));
+    if (rel) {
+      const k = rel.trials;
+      out.push(`  over ${k} trials: Pass@${k} ${(rel.passAtK * 100).toFixed(1)}% (passed at least once), Pass^${k} ${(rel.passHatK * 100).toFixed(1)}% (passed every time), gap ${((rel.passAtK - rel.passHatK) * 100).toFixed(1)} points`);
+      if (rel.neverPasses.length > 0) out.push(`  never passed: ${rel.neverPasses.join(", ")}`);
+      if (rel.flaky.length > 0) out.push(`  flaky: ${rel.flaky.map((f) => `${f.id} (${f.results.join(", ")})`).join("; ")}`);
+      if (rel.alwaysPartial.length > 0) out.push(`  always partial: ${rel.alwaysPartial.join(", ")}`);
+    }
     for (const w of [...new Set(reports[i]!.flatMap((r) => r.report.safetyWarnings))]) out.push(`  safety: ${w}`);
   });
   return out;
