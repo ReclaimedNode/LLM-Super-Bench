@@ -575,8 +575,8 @@ in your shell profile instead.
   THINKING) so you can tell a model that ran out of room from one that got it wrong. Raise `--max-tokens` for a thinking model.
 - The saved `results/quality-<time>.json` holds the machine setups, settings, scores, a table by subject or by kind and size, and
   the start of each answer. It holds no addresses.
-- The published questions are kept exactly as their authors released them (MMMU-Pro's expiring picture links are swapped
-  for the saved files, and `SOURCE.txt` says so), with a notice in `quality/<test>/` and a SHA-256 fingerprint in `SOURCE.txt`. The checking code is ours. Questions are asked **zero-shot with one standard instruction**,
+- The published questions are kept exactly as their authors released them (MMMU-Pro's pictures are saved as files and each
+  picture field points at its file, and `SOURCE.txt` says so), with a notice in `quality/<test>/` and a SHA-256 fingerprint in `SOURCE.txt`. The checking code is ours. Questions are asked **zero-shot with one standard instruction**,
   which is not the few-shot setup of some leaderboards, so compare your machines with each other, not to a leaderboard to the decimal.
   IFEval's language guess and MATH-500's answer matching are rougher than the originals (an answer written in an unusual form can be
   marked wrong). Say which test and how many questions you asked whenever you publish a score.
@@ -597,7 +597,8 @@ prompts and harness versions), so compare your machines with each other, not wit
 ### Pictures: `mmmu-pro`
 
 ```bash
-bun run quality:fetch mmmu-pro                       # the questions and all their pictures, into quality/mmmu-pro/
+brew install uv                                      # once: the fetch reads Hugging Face's Parquet files with pyarrow through uv
+bun run quality:fetch mmmu-pro                       # the questions and all their pictures (about 680 MB), into quality/mmmu-pro/
 bun run quality --suite mmmu-pro --limit 200 --max-tokens 2048
 ```
 

@@ -9,7 +9,8 @@
   with a First answer chart. Anything reading either CSV by column position after the first-word columns needs to read
   by name instead. Older run files without it still load and show it blank.
 - **MMMU-Pro** (`--suite mmmu-pro`): 1,730 questions about pictures, 10 options, for models that take pictures.
-  `quality:fetch mmmu-pro` saves every picture beside the questions, since the dataset's picture links expire.
+  `quality:fetch mmmu-pro` reads Hugging Face's Parquet files for it (the dataset viewer's picture links are refused)
+  through `quality/mmmu-pro/from_parquet.py` under `uv run --with pyarrow`, and saves every picture beside the questions.
 - **SciCode** (`--suite scicode`): 65 scientific coding problems asked step by step on the model's own earlier code, as
   the authors' harness does, each step run against the test's own test cases in a Docker sandbox (no network, 4 GB,
   2 CPUs, read-only disk, time limit). Reports PROBLEMS RIGHT and STEPS RIGHT. The sandbox image is built on first use

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { downloadHf, saveMmmuProImages } from "../../src/quality/fetch.ts";
+import { downloadHf, parquetHelperCommand } from "../../src/quality/fetch.ts";
 import { parseQualityArgs, buildQualityFile, formatTable } from "../../src/quality/cli.ts";
 import { HLE_SYSTEM_PROMPT, hleQuestions, hleRow, judgePrompt } from "../../src/quality/hle.ts";
 import type { HleRow } from "../../src/quality/hle.ts";
@@ -81,30 +81,9 @@ describe("MMMU-Pro", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
-  test("fetch saves each picture and puts the file where the link was", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "slb-mmmu-"));
-    try {
-      const f = (async (url: string) => {
-        expect(url).toBe("https://signed/1");
-        return new Response(new Uint8Array([9, 9]), { headers: { "content-type": "image/jpeg" } });
-      }) as unknown as typeof fetch;
-      const out = (await saveMmmuProImages(dir, f)({ ...raw, image_1: { src: "https://signed/1", width: 5, height: 6 }, image_2: null }, 7)) as Record<string, unknown>;
-      expect(out.image_1).toEqual({ file: "images/7_1.jpg", width: 5, height: 6 });
-      expect([...(await readFile(join(dir, "images/7_1.jpg")))]).toEqual([9, 9]);
-      // A refused link is replaced with a freshly signed one from the same row.
-      const tried: string[] = [];
-      const g = (async (url: string) => {
-        tried.push(url);
-        return url === "https://signed/new" ? new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } }) : new Response("AccessDenied", { status: 403 });
-      }) as unknown as typeof fetch;
-      const again = (await saveMmmuProImages(dir, g, {}, async () => {})({ ...raw, image_1: { src: "https://signed/old" }, image_2: null }, 8, async () => ({ image_1: { src: "https://signed/new" } }))) as Record<string, unknown>;
-      expect(tried).toEqual(["https://signed/old", "https://signed/new"]);
-      expect(again.image_1).toEqual({ file: "images/8_1.png" });
-      const never = (async () => new Response("AccessDenied", { status: 403 })) as unknown as typeof fetch;
-      await expect(saveMmmuProImages(dir, never, {}, async () => {})({ ...raw, image_1: { src: "https://x" }, image_2: null }, 9)).rejects.toThrow("HTTP 403 (AccessDenied)");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+  test("the Parquet helper runs under uv with pyarrow when uv is there, else plain python3", () => {
+    expect(parquetHelperCommand(true, "/q/from_parquet.py", "/q")).toEqual(["uv", "run", "--quiet", "--with", "pyarrow", "python3", "/q/from_parquet.py", "/q"]);
+    expect(parquetHelperCommand(false, "/q/from_parquet.py", "/q")).toEqual(["python3", "/q/from_parquet.py", "/q"]);
   });
   test("loading refuses a download whose pictures are missing", async () => {
     const dir = await mkdtemp(join(tmpdir(), "slb-mmmu-"));

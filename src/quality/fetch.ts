@@ -13,12 +13,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { IFEVAL_DIR } from "./data.ts";
 import { FETCH_ALL_IDS, SCICODE_TEMPLATE_FILES, SUITES, SUITE_IDS, isSuiteId, questionsFromText, sciCodeDataReady, suiteDir, suiteFile } from "./suites.ts";
 import { GIVEN_STEPS, givenStepFile } from "./scicode.ts";
-import { MMMU_PRO_IMAGE_FIELDS } from "./mmmupro.ts";
 import type { HfSource, Suite, SuiteId } from "./suites.ts";
 
 const GOOGLE = "https://raw.githubusercontent.com/google-research/google-research/master";
@@ -139,8 +138,10 @@ export async function fetchSuite(id: SuiteId, f: Fetch = fetch, pause?: (ms: num
     if (suite.judged && !hfHeaders().authorization) {
       return { ok: false, error: `${suite.name} is a gated dataset: accept its terms at ${suite.source} while signed in to Hugging Face, make a read token at huggingface.co/settings/tokens, then run:  HF_TOKEN=hf_yourtoken bun run quality:fetch ${id}` };
     }
-    const extras: DownloadExtras = id === "mmmu-pro" ? { transform: saveMmmuProImages(suiteDir(id), f) } : id === "hle" ? { refetchTruncated: true } : {};
-    const text = await downloadHf(suite.hf!, f, pause, undefined, extras);
+    const extras: DownloadExtras = id === "hle" ? { refetchTruncated: true } : {};
+    // MMMU-Pro's picture links from the dataset viewer are refused (S3 AccessDenied), so its rows and
+    // pictures come from the Parquet files Hugging Face publishes, read by a small Python helper.
+    const text = id === "mmmu-pro" ? await mmmuProFromParquet(suiteDir(id)) : await downloadHf(suite.hf!, f, pause, undefined, extras);
     const checked = questionsFromText(id, text, { limit: null, dir: suiteDir(id) });
     if (!checked.ok) return { ok: false, error: `The download was not the ${suite.name} set, so nothing was saved. ${checked.error}` };
     await mkdir(suiteDir(id), { recursive: true });
@@ -148,7 +149,10 @@ export async function fetchSuite(id: SuiteId, f: Fetch = fetch, pause?: (ms: num
     if (id === "scicode") notes.push(...(await fetchSciCodeFiles(f)));
     await writeFile(suiteFile(id), text);
     const sha = createHash("sha256").update(text).digest("hex");
-    if (id === "mmmu-pro") notes.push("Each picture's temporary download link was replaced with the file it was saved to, in images/.");
+    if (id === "mmmu-pro") {
+      await rm(resolve(suiteDir(id), "data.jsonl.new"), { force: true });
+      notes.push(`Read from the Parquet files of ${suite.hf!.dataset} (refs/convert/parquet) by quality/mmmu-pro/from_parquet.py; each picture was saved to images/ and its field replaced with {"file": ...}.`);
+    }
     if (id === "hle") {
       const cut = text.split("\n").filter((l) => l.includes('"_truncated"')).length;
       if (cut > 0) notes.push(`${cut} row(s) came back cut short by the download service even when asked for alone; they are kept, marked _truncated, and left out when the test runs.`);
@@ -184,54 +188,30 @@ async function fetchSciCodeFiles(f: Fetch): Promise<string[]> {
   return [`Prompt templates, the three given steps and the licence from scicode-bench/SciCode at commit ${SCICODE_COMMIT}.`];
 }
 
-const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp" };
+/** The command that runs the Parquet helper: uv with pyarrow when uv is installed, else python3 (which then needs pyarrow). */
+export function parquetHelperCommand(hasUv: boolean, script: string, dir: string): string[] {
+  return hasUv ? ["uv", "run", "--quiet", "--with", "pyarrow", "python3", script, dir] : ["python3", script, dir];
+}
 
-/** Saves each of a row's pictures to images/ and puts the file in place of its temporary link. */
-export function saveMmmuProImages(
-  dir: string,
-  f: Fetch,
-  env: Record<string, string | undefined> = process.env,
-  pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
-): (row: unknown, index: number, fresh?: () => Promise<unknown>) => Promise<unknown> {
-  return async (raw, index, fresh) => {
-    const row = { ...(raw as Record<string, unknown>) };
-    await mkdir(resolve(dir, "images"), { recursive: true });
-    await Promise.all(
-      MMMU_PRO_IMAGE_FIELDS.map(async (field, k) => {
-        const v = row[field] as { src?: unknown; width?: unknown; height?: unknown } | null | undefined;
-        if (v === null || v === undefined) return;
-        if (typeof v.src !== "string") throw new Error(`row ${index} ${field} has no picture link`);
-        let src = v.src;
-        let last = "";
-        for (let attempt = 0; attempt < 5; attempt++) {
-          try {
-            // A refused link is asked for again with a new signature; the last tries add the Hugging Face token, if set.
-            const headers: Record<string, string> = attempt >= 3 ? hfHeaders(env) : {};
-            const response = await f(src, { signal: AbortSignal.timeout(60_000), headers });
-            if (!response.ok) {
-              const body = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 160);
-              throw new Error(`HTTP ${response.status}${body ? ` (${body})` : ""}`);
-            }
-            const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
-            const file = `images/${index}_${k + 1}.${IMAGE_EXT[type] ?? "png"}`;
-            await writeFile(resolve(dir, file), new Uint8Array(await response.arrayBuffer()));
-            row[field] = { file, ...(typeof v.width === "number" ? { width: v.width } : {}), ...(typeof v.height === "number" ? { height: v.height } : {}) };
-            return;
-          } catch (err) {
-            last = err instanceof Error ? err.message : String(err);
-            await pause(1000 * 2 ** Math.min(attempt, 3));
-            if (fresh) {
-              const again = (await fresh().catch(() => null)) as Record<string, unknown> | null;
-              const next = (again?.[field] as { src?: unknown } | null | undefined)?.src;
-              if (typeof next === "string") src = next;
-            }
-          }
-        }
-        throw new Error(`row ${index} ${field}: picture download failed: ${last}`);
-      }),
-    );
-    return row;
-  };
+async function mmmuProFromParquet(dir: string): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  let hasUv = false;
+  try {
+    hasUv = (await Bun.spawn(["uv", "--version"], { stdout: "ignore", stderr: "ignore" }).exited) === 0;
+  } catch {
+    hasUv = false;
+  }
+  const cmd = parquetHelperCommand(hasUv, resolve(dir, "from_parquet.py"), dir);
+  console.log(`MMMU-Pro: downloading about 680 MB of Parquet files and saving the pictures (${hasUv ? "uv + pyarrow" : "python3"})...`);
+  let code: number;
+  try {
+    code = await Bun.spawn(cmd, { stdout: "inherit", stderr: "inherit" }).exited;
+  } catch {
+    throw new Error("python3 was not found. Install uv (brew install uv) and run this again.");
+  }
+  if (code === 3) throw new Error("the helper needs pyarrow. Install uv (brew install uv) and run this again; uv supplies pyarrow by itself.");
+  if (code !== 0) throw new Error(`the Parquet helper stopped with status ${code} (see above)`);
+  return readFile(resolve(dir, "data.jsonl.new"), "utf8");
 }
 
 async function main(): Promise<number> {

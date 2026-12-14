@@ -12,8 +12,10 @@ SHA-256 fingerprint.
 - Data: <https://huggingface.co/datasets/MMMU/MMMU_Pro>
 - Licence: Apache-2.0 (the dataset card's licence field). The pictures come from the sources the authors credit in the dataset.
 
-The rows are kept as the Hugging Face dataset viewer returns them with one change: each picture's download link
-expires within hours, so it is replaced with the file the picture was saved to (`{"file": "images/<row>_<n>.<ext>"}`).
+The dataset viewer's picture links are refused for this dataset, so the fetch reads the Parquet files Hugging Face
+publishes for it (`refs/convert/parquet`, about 680 MB) with `from_parquet.py`, run under `uv run --with pyarrow`
+when uv is installed (`brew install uv`), or plain `python3` with pyarrow. Each row keeps the dataset's own fields and
+values with one change: each picture is replaced with the file it was saved to (`{"file": "images/<row>_<n>.<ext>"}`).
 `SOURCE.txt` says so.
 
 Questions are asked zero-shot with the same instruction and letter reading as MMLU-Pro, pictures sent in the order the
