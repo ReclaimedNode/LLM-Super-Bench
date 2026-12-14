@@ -1,12 +1,34 @@
 /** What every quality test (a "suite") looks like to the runner: a list of questions that score themselves. */
 
 import type { PromptResult } from "./ifeval.ts";
+import type { Answer } from "./runner.ts";
 
-export interface Question {
+/** What a question can send besides its text. */
+export interface AskExtras {
+  /** A system message sent before the question, when the test's own harness uses one. */
+  system?: string;
+  /** Pictures sent with the question: files on disk, or data: / https: URLs. Needs a machine that takes images. */
+  images?: string[];
+}
+
+/** Asks the machine under test once, with the run's own settings. Used by questions that ask more than once. */
+export type AskFn = (prompt: string, extras?: AskExtras) => Promise<Answer>;
+
+export interface Question extends AskExtras {
   key: number | string;
   prompt: string;
   /** Scores the machine's answer. Strict is the answer as written; loose forgives its format. */
   check: (response: string) => PromptResult;
+  /**
+   * Scores the answer when that takes time or another program: running its code, or asking a judge.
+   * Used in place of `check` when set.
+   */
+  grade?: (response: string) => Promise<PromptResult>;
+  /**
+   * A question that asks the machine several times in order (each step sees its own earlier answers).
+   * Used in place of `prompt` and `check` when set. Returns the score and the last answer.
+   */
+  solve?: (ask: AskFn) => Promise<{ result: PromptResult; answer: Answer }>;
 }
 
 export interface SuiteInfo {

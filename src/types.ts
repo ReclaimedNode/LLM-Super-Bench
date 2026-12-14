@@ -101,6 +101,8 @@ export type TokenSource = "usage" | null;
  */
 export interface StreamSample {
   firstWordSec: number | null;
+  /** First text in the reply itself (the content field). Later than firstWordSec when the model thought first. */
+  firstAnswerSec?: number | null;
   lastWordSec: number | null;
   chunks: number;
   tokens: number | null;
@@ -125,6 +127,13 @@ export interface LaneResult {
   /** Seconds from request written to first non-empty streamed text. */
   firstWordSec: number | null;
   firstWordField: TextField | null;
+  /**
+   * Seconds to the first text in the REPLY ITSELF (the content field). For a model that
+   * thinks first, this is when the answer starts, after the thinking; for any other model
+   * it equals firstWordSec. Null when no answer text arrived (only thinking, or an error).
+   * Optional so a result from before this existed still reads.
+   */
+  firstAnswerSec?: number | null;
   /** Seconds to the LAST streamed text. With firstWordSec this is the speed window. */
   lastWordSec: number | null;
   /** Streamed chunks that carried text. NOT a token count. */
@@ -251,6 +260,8 @@ export type RaceEvent =
       /** Set when this is the median of several streams rather than one stream's own. */
       streams?: number;
     }
+  /** Sent once, by a single stream whose first words were thinking, when the reply itself starts. */
+  | { type: "first-answer"; laneId: string; firstAnswerSec: number }
   | { type: "delta"; laneId: string; text: string; field: TextField }
   | { type: "tick"; lanes: LaneTick[] }
   | {
@@ -284,6 +295,8 @@ export interface RunLogRecord {
   /** First streamed line carrying actual text. */
   firstWordSec: number | null;
   firstWordField: TextField | null;
+  /** First text of the reply itself, after any thinking. Absent in a record from before this existed. */
+  firstAnswerSec?: number | null;
   /** Last streamed text. The speed window is lastWordSec - firstWordSec. */
   lastWordSec: number | null;
   chunks: number;

@@ -116,6 +116,8 @@ export interface LaneState {
   firstResponseSec: number | null;
   firstWordSec: number | null;
   firstWordField: TextField | null;
+  /** First text in the content field: when the answer starts, after any thinking. */
+  firstAnswerSec: number | null;
   lastWordSec: number | null;
   chunks: number;
   tokens: number | null;
@@ -134,6 +136,7 @@ export function newLaneState(laneId: string, label: string): LaneState {
     firstResponseSec: null,
     firstWordSec: null,
     firstWordField: null,
+    firstAnswerSec: null,
     lastWordSec: null,
     chunks: 0,
     tokens: null,
@@ -304,6 +307,12 @@ export async function runLane(opts: LaneRunOptions, state: LaneState): Promise<L
           state.firstWordField = delta.field;
           emit({ type: "first-word", laneId, firstWordSec: at, field: delta.field });
         }
+        // FIRST ANSWER: the first text of the reply itself. A thinking model streams its
+        // thinking in another field first, so its first word is not when the answer starts.
+        if (state.firstAnswerSec === null && delta.field === "content") {
+          state.firstAnswerSec = at;
+          if (state.firstWordField !== "content") emit({ type: "first-answer", laneId, firstAnswerSec: at });
+        }
         // The speed window runs to the last piece of text, not to the end of
         // the stream -- trailing usage frames carry no output.
         state.lastWordSec = at;
@@ -338,6 +347,7 @@ export async function runLane(opts: LaneRunOptions, state: LaneState): Promise<L
       firstResponseSec: state.firstResponseSec,
       firstWordSec: state.firstWordSec,
       firstWordField: state.firstWordField,
+      firstAnswerSec: state.firstAnswerSec,
       lastWordSec: state.lastWordSec,
       chunks: state.chunks,
       tokens,
@@ -359,6 +369,7 @@ export async function runLane(opts: LaneRunOptions, state: LaneState): Promise<L
       firstResponseSec: state.firstResponseSec,
       firstWordSec: state.firstWordSec,
       firstWordField: state.firstWordField,
+      firstAnswerSec: state.firstAnswerSec,
       lastWordSec: state.lastWordSec,
       chunks: state.chunks,
       promptTokens: state.promptTokens,

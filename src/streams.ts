@@ -42,6 +42,7 @@ export function streamRunId(runId: string, index: number, total: number): string
 function sampleOf(r: LaneResult): StreamSample {
   return {
     firstWordSec: r.firstWordSec,
+    ...(r.firstAnswerSec !== undefined ? { firstAnswerSec: r.firstAnswerSec } : {}),
     lastWordSec: r.lastWordSec,
     chunks: r.chunks,
     tokens: r.tokens,
@@ -90,6 +91,7 @@ export function combineStreams(results: LaneResult[]): LaneResult {
     ...first,
     firstResponseSec: median(nonNull(ok.map((r) => r.firstResponseSec))),
     firstWordSec: median(nonNull(ok.map((r) => r.firstWordSec))),
+    firstAnswerSec: median(nonNull(ok.map((r) => r.firstAnswerSec ?? null))),
     lastWordSec: lastWords.length > 0 ? Math.max(...lastWords) : null,
     chunks: ok.reduce((sum, r) => sum + r.chunks, 0),
     tokens: everyTokens ? ok.reduce((sum, r) => sum + (r.tokens as number), 0) : null,

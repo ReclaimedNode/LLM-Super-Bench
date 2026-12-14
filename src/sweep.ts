@@ -137,6 +137,8 @@ export interface SweepRow {
   /** "tokens/sec" only when every finished run of this cell reported usage. */
   speedUnit: "tokens/sec" | "chunks/sec";
   firstWordSec: Spread | null;
+  /** Seconds to the first text of the answer itself, after any thinking. Equals first word for a model that does not think. */
+  firstAnswerSec: Spread | null;
   /** One stream's speed (the median of one stream's when there were several). */
   speed: Spread | null;
   /** Every stream together. Null for one stream. */
@@ -178,6 +180,7 @@ export function summarizeCell(
       finished: ok.length,
       speedUnit,
       firstWordSec: spread(ok.map((r) => r.firstWordSec)),
+      firstAnswerSec: spread(ok.map((r) => r.firstAnswerSec ?? null)),
       speed: spread(ok.map((r) => laneSpeed(r, speedUnit))),
       throughput: spread(ok.map((r) => laneThroughput(r, speedUnit))),
       promptSpeed: spread(ok.map((r) => promptSpeed(r))),
@@ -201,6 +204,9 @@ const CSV_COLUMNS = [
   "first_word_sec_median",
   "first_word_sec_min",
   "first_word_sec_max",
+  "first_answer_sec_median",
+  "first_answer_sec_min",
+  "first_answer_sec_max",
   "speed_unit",
   "speed_median",
   "speed_min",
@@ -257,6 +263,7 @@ export function sweepCsv(
       r.finished,
       r.repeats,
       ...trio(r.firstWordSec),
+      ...trio(r.firstAnswerSec),
       r.speedUnit,
       ...trio(r.speed),
       ...trio(r.throughput),

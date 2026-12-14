@@ -276,6 +276,10 @@ export interface PromptResult {
   rules: RuleResult[];
   /** True when the answer was empty, so the checks ran on nothing. */
   empty: boolean;
+  /** True when the grader itself failed (a judge that did not answer), so the question was not graded. Counted as not right. */
+  ungraded?: boolean;
+  /** A short note on how it was scored (a judge's reading of the answer, a failed test's last line). */
+  detail?: string;
 }
 
 /** The answer with the usual chatter taken off, tried by the loose score. */

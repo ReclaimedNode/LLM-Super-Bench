@@ -166,7 +166,7 @@ describe("the table", () => {
     const [row] = summarizeCell("4k", 1, [[result({ label: 'Mac, "Studio"' })]]);
     const lines = sweepCsv([row!]).trimEnd().split("\n");
     expect(lines[0]).toStartWith("prompt_size,prompt_tokens,streams_per_machine,machine,");
-    expect(lines[1]).toStartWith('4k,4000,1,"Mac, ""Studio""",1,1,2,2,2,tokens/sec,');
+    expect(lines[1]).toStartWith('4k,4000,1,"Mac, ""Studio""",1,1,2,2,2,,,,tokens/sec,');
     // throughput is blank (",,,") for a one-stream cell
     expect(lines[1]).toContain(",,,");
     expect(lines[0]!.split(",").length).toBe(lines[1]!.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).length);

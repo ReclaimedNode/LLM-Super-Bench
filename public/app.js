@@ -1059,6 +1059,14 @@ function onEvent(event) {
       break;
     }
 
+    // A model that thought first: when the reply itself began, after the thinking.
+    case "first-answer": {
+      const view = laneViews.get(event.laneId);
+      if (!view) break;
+      view.firstWordField.textContent += ` · answer starts ${event.firstAnswerSec.toFixed(2)}s`;
+      break;
+    }
+
     case "delta": {
       const view = laneViews.get(event.laneId);
       if (!view) break;
@@ -1377,7 +1385,7 @@ function spreadText(s, digits) {
   return s.min === s.max ? f(s.median) : `${f(s.median)} (${f(s.min)}-${f(s.max)})`;
 }
 
-const SWEEP_COLUMNS = ["SIZE", "STREAMS", "MACHINE", "FIRST WORD (s)", "SPEED", "ALL STREAMS", "PROMPT TOK/S", "TOTAL (s)", "RUNS"];
+const SWEEP_COLUMNS = ["SIZE", "STREAMS", "MACHINE", "FIRST WORD (s)", "FIRST ANSWER (s)", "SPEED", "ALL STREAMS", "PROMPT TOK/S", "TOTAL (s)", "RUNS"];
 
 /** "41.2/128 GB" for the host, then the GPU when the machine has one. The full figures are in the CSV. */
 function memoryCell(m) {
@@ -1419,6 +1427,7 @@ function renderSweepTable(rows) {
       String(r.concurrency),
       r.label,
       spreadText(r.firstWordSec, 2),
+      spreadText(r.firstAnswerSec, 2),
       r.speed ? `${spreadText(r.speed, 1)} ${unit}` : "--",
       r.throughput ? `${spreadText(r.throughput, 1)} ${unit}` : "--",
       r.promptSpeed ? Math.round(r.promptSpeed.median).toLocaleString("en-US") : "--",

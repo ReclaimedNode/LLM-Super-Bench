@@ -12,12 +12,19 @@
 #   long     32K/64K prompts x 1,2,4 streams, 2 runs each (12 races), then 128K x 1 stream, 2 runs
 #   quality  GSM8K 200, IFEval 100, MMLU-Pro 200, long-context fact finding at 8K/32K/128K
 #
+# Extra parts, run only when named (not in the default run):
+#   vision   MMMU-Pro 200 (needs models that take pictures)
+#   scicode  SciCode, all 65 problems (needs Docker and quality/scicode/test_data.h5; runs the model's code in a sandbox)
+#   tbench   Terminal-Bench through Harbor, TB_TASKS tasks (needs Harbor and Docker; hours per machine)
+# HLE is never run from here: it is graded by a second model, so run it yourself with --judge.
+#
 # Settings (environment):
 #   MACHINES     machine names to race, comma separated (default: every machine in the config)
 #   THINKING     off | low | auto            (default off: same work on every machine, clean prompt timing)
 #   MAX_TOKENS   reply length for the speed parts (default 512)
 #   Q_TOKENS     reply length for the quality parts (default 2048)
 #   REPEATS      runs per cell for the speed part (default 3)
+#   TB_TASKS     tasks for the tbench part (default 10; empty for all)
 #   MEMORY       on to sample each machine's host and GPU memory during the speed and long sweeps
 #                (needs ssh from this machine to each one; default off)
 #
@@ -82,8 +89,22 @@ for part in "${PARTS[@]}"; do
       step "quality: MMLU-Pro (200)" bun run quality --suite mmlu-pro --limit 200 --thinking "$THINKING" --max-tokens "$Q_TOKENS" --streams 4 "${machines[@]}"
       step "quality: long-context 8K/32K/128K" bun run quality --suite longctx --sizes 8k,32k,128k --thinking "$THINKING" --max-tokens "$Q_TOKENS" "${machines[@]}"
       ;;
+    vision)
+      have mmmu-pro || step "download mmmu-pro questions and pictures" bun run quality:fetch mmmu-pro
+      step "vision: MMMU-Pro (200)" bun run quality --suite mmmu-pro --limit 200 --thinking "$THINKING" --max-tokens "$Q_TOKENS" --streams 4 "${machines[@]}"
+      ;;
+    scicode)
+      have scicode || step "download scicode questions" bun run quality:fetch scicode
+      step "scicode: SciCode (65 problems)" bun run quality --suite scicode --thinking "$THINKING" --max-tokens "$Q_TOKENS" --streams 2 "${machines[@]}"
+      ;;
+    tbench)
+      tasks=()
+      [ -n "${TB_TASKS-10}" ] && tasks=(--n-tasks "${TB_TASKS-10}")
+      # --yes: Harbor would otherwise stop the unattended run to ask before passing host settings into a task.
+      step "tbench: Terminal-Bench" bun run tbench --yes ${tasks[@]+"${tasks[@]}"} "${machines[@]}"
+      ;;
     *)
-      echo "Unknown part \"$part\". Parts: speed, long, quality."; exit 2 ;;
+      echo "Unknown part \"$part\". Parts: speed, long, quality, and when named: vision, scicode, tbench."; exit 2 ;;
   esac
 done
 

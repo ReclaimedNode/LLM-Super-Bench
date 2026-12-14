@@ -30,6 +30,7 @@ export function toRecord(opts: {
     firstResponseSec: r.firstResponseSec,
     firstWordSec: r.firstWordSec,
     firstWordField: r.firstWordField,
+    ...(r.firstAnswerSec !== undefined ? { firstAnswerSec: r.firstAnswerSec } : {}),
     lastWordSec: r.lastWordSec,
     chunks: r.chunks,
     tokens: r.tokens,

@@ -33,3 +33,9 @@ quality/mmlu/data.jsonl
 quality/gsm8k/data.jsonl
 quality/math500/data.jsonl
 quality/*/SOURCE.txt
+quality/mmmu-pro/data.jsonl
+quality/mmmu-pro/images/
+quality/scicode/data.jsonl
+quality/scicode/test_data.h5
+quality/scicode/*.txt
+quality/hle/data.jsonl

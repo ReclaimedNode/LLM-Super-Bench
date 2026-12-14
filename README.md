@@ -354,6 +354,7 @@ and machine, the **median** of its runs with the lowest and highest in brackets:
 | column | what it is |
 |---|---|
 | FIRST WORD | seconds to the first word |
+| FIRST ANSWER | seconds to the first word of the reply itself, after any thinking. The same as FIRST WORD for a model that does not think |
 | SPEED | one stream's tokens/sec (the median stream when there were several) |
 | ALL STREAMS | every stream together, only with more than one stream |
 | PROMPT TOK/S | prompt tokens ÷ seconds to first word. Blank where that would be a guess: several streams, a thinking model, a cache hit, no usage report, or a prompt under 500 tokens |
@@ -454,10 +455,14 @@ RACE_CONFIG=race.config.dsv41.json ./scripts/head-to-head.sh speed        # or a
 | `speed` | Short, 4K and 16K prompts at 1, 2, 4, 8 and 16 streams, 3 runs each | 45 races |
 | `long` | 32K and 64K at 1, 2 and 4 streams, 2 runs each; then 128K at 1 stream, 2 runs | 14 races |
 | `quality` | GSM8K (200), IFEval (100), MMLU-Pro (200), long-context at 8K, 32K and 128K | about 560 questions per machine |
+| `vision` (only when named) | MMMU-Pro (200); needs models that take pictures | 200 questions |
+| `scicode` (only when named) | SciCode, all 65 problems; needs Docker and `test_data.h5` | 288 steps |
+| `tbench` (only when named) | Terminal-Bench through Harbor, `TB_TASKS` tasks (10); needs Harbor and Docker | hours per machine |
 
 Thinking is off by default (`THINKING=off`), so every machine does the same work and PROMPT TOK/S is filled in.
 `MAX_TOKENS` (512), `Q_TOKENS` (2048), `REPEATS` (3) and `MACHINES` change the rest. `MEMORY=on` samples each machine's
-memory during the speed and long sweeps (see [Memory during a sweep](#memory-during-a-sweep)). Everything lands in `results/`
+memory during the speed and long sweeps (see [Memory during a sweep](#memory-during-a-sweep)). HLE is never run from the
+script, because it needs a judge. Everything lands in `results/`
 and on the results page under SAVED ON THIS SERVER. A part that fails is named at the end and the others still run.
 
 ## Engines
@@ -533,7 +538,8 @@ bun run probe http://192.168.1.50:8000                              # what a mac
 ## Are the answers right? `bun run quality`
 
 A race measures speed, not whether the answers are any good. `bun run quality` asks every machine the questions of a
-published test and scores the answers with code. No second model judges anything.
+published test and scores the answers with code. No second model judges anything unless you ask for one with
+`--judge`, which only the HLE test uses (see [Tests graded by a judge](#tests-graded-by-a-judge)).
 
 | Test (`--suite`) | Measures | Questions | Source and licence |
 |---|---|---|---|
@@ -543,6 +549,10 @@ published test and scores the answers with code. No second model judges anything
 | `gsm8k` | Grade-school maths, final number checked | 1,319 | OpenAI, MIT |
 | `math500` | Competition maths, final answer checked after normalising | 500 | OpenAI / Hendrycks et al. (see its notice) |
 | `longctx` | Finding facts buried in 4K to 128K tokens: needle, multi-key, variable chain | made here | after RULER (Apache 2.0) and needle-in-a-haystack (MIT) |
+| `mmmu-pro` | Questions about pictures (charts, diagrams, art), 10-option multiple choice. Needs a model that takes pictures | 1,730 | Yue et al., Apache 2.0 |
+| `scicode` | Writing scientific Python step by step, run against the test's own test cases in a Docker sandbox | 65 problems, 288 steps | Tian et al., Apache 2.0 |
+| `hle` | Expert questions with one exact answer. **Graded by a judge model; runs only with `--judge`** | about 2,500 | CAIS and Scale AI, MIT |
+| Terminal-Bench | An agent doing real tasks in a terminal, checked by each task's tests. Run with `bun run tbench` | 89 (v2.0) | Laude Institute, Apache 2.0 |
 
 ```bash
 bun run quality:fetch ifeval          # once per published test: downloads the questions unchanged, checks them
@@ -553,7 +563,8 @@ bun run quality --machines "Mac Studio,CMP 170HX" --max-tokens 2048 --thinking o
 ```
 
 Downloads work without an account. If Hugging Face slows you down (HTTP 429), make a free read-only token at
-huggingface.co/settings/tokens and run `HF_TOKEN=hf_yourtoken bun run quality:fetch all`. The token is only sent to
+huggingface.co/settings/tokens and run `HF_TOKEN=hf_yourtoken bun run quality:fetch all` (every test but `hle`, which is
+fetched on its own). The token is only sent to
 Hugging Face's row service and is never saved or printed. To keep it out of your command history, `export HF_TOKEN=...`
 in your shell profile instead.
 
@@ -564,16 +575,87 @@ in your shell profile instead.
   THINKING) so you can tell a model that ran out of room from one that got it wrong. Raise `--max-tokens` for a thinking model.
 - The saved `results/quality-<time>.json` holds the machine setups, settings, scores, a table by subject or by kind and size, and
   the start of each answer. It holds no addresses.
-- The published questions are kept exactly as their authors released them, with a notice in `quality/<test>/` and a
-  SHA-256 fingerprint in `SOURCE.txt`. The checking code is ours. Questions are asked **zero-shot with one standard instruction**,
+- The published questions are kept exactly as their authors released them (MMMU-Pro's expiring picture links are swapped
+  for the saved files, and `SOURCE.txt` says so), with a notice in `quality/<test>/` and a SHA-256 fingerprint in `SOURCE.txt`. The checking code is ours. Questions are asked **zero-shot with one standard instruction**,
   which is not the few-shot setup of some leaderboards, so compare your machines with each other, not to a leaderboard to the decimal.
   IFEval's language guess and MATH-500's answer matching are rougher than the originals (an answer written in an unusual form can be
   marked wrong). Say which test and how many questions you asked whenever you publish a score.
 - The long-context test needs a machine whose context fits the size: a prompt that does not fit comes back as an error (NO REPLY).
 - MMLU-Pro and MMLU are large; use `--limit`. The downloaded `data.jsonl` files are left out of git by default.
 
-These tests measure following instructions, knowledge, maths and finding facts in long text. They do not measure coding, tool
-use, writing quality or truthfulness, and a high score on one is not a verdict on a model.
+These tests measure following instructions, knowledge, maths, reading pictures, scientific coding, agent work in a
+terminal and finding facts in long text. They do not measure writing quality or truthfulness, and a high score on one
+is not a verdict on a model.
+
+### Tests that Artificial Analysis also runs
+
+MMMU-Pro, SciCode, HLE and Terminal-Bench are the published tests among those behind the Artificial Analysis
+Intelligence Index. Its other tests (AA-Briefcase, AutomationBench-AA, FrontierCode-AA, AA-Omniscience, CritPt) are
+private, so no one outside can run them. Settings differ (they use temperature 0.6 for thinking models, their own
+prompts and harness versions), so compare your machines with each other, not with their published numbers.
+
+### Pictures: `mmmu-pro`
+
+```bash
+bun run quality:fetch mmmu-pro                       # the questions and all their pictures, into quality/mmmu-pro/
+bun run quality --suite mmmu-pro --limit 200 --max-tokens 2048
+```
+
+Each question is sent with its pictures in the order the text names them. A machine whose model does not take pictures
+gets an error from its server (counted as NO REPLY), and the run says so up front when the machine reports it.
+
+### Scientific coding: `scicode`
+
+```bash
+bun run quality:fetch scicode                        # questions and templates; then put test_data.h5 in by hand
+bun run quality --suite scicode --max-tokens 4096 --streams 2
+```
+
+Needs **Docker** (Docker Desktop, OrbStack or Docker Engine; `--docker podman` also works) on the computer that runs
+the command, and SciCode's `test_data.h5`, which its authors share only on Google Drive: the fetch prints the link,
+and the file goes at `quality/scicode/test_data.h5`. The first run builds the sandbox image `llm-super-bench-scicode:1`
+from `quality/scicode/sandbox/`. Each step's code runs in a fresh container with no network, 4 GB of memory, 2 CPUs
+and a read-only disk, for at most `--sandbox-timeout` seconds (600). The table shows **PROBLEMS RIGHT** (every step
+passed) and **STEPS RIGHT**; each step's pass or failure reason is in the results file. `--background` gives the model
+each step's scientific background, the authors' easier setting. See `quality/scicode/NOTICE.md`.
+
+### Agent work in a terminal: `bun run tbench`
+
+```bash
+uv tool install harbor                               # once; or: pip install harbor
+bun run tbench --machines "Mac Studio" --n-tasks 10 --timeout-multiplier 4
+bun run tbench --dry-run                             # print the Harbor commands only
+bun run tbench import --job "Mac Studio=results/tbench/<job folder>"
+```
+
+Terminal-Bench runs through its own harness, Harbor, which needs Docker: an agent (mini-swe-agent by default, as
+Artificial Analysis uses) works on each task in a container, calling the machine's model at its own address, and the
+task's own tests decide pass or fail. This tool starts Harbor for each machine in turn, then reads Harbor's results
+into an ordinary `results/quality-<time>.json` (TASKS PASSED, attempts that errored as NO REPLY, the median agent time
+per task). A task can take hundreds of model calls, so at local speeds a full run takes hours per machine: start with
+`--n-tasks`, and raise `--timeout-multiplier` for a slow machine, because a task that times out fails. Harbor may stop to
+ask a question (such as passing host settings into a task); `--yes` lets it answer them itself, for an unattended run. `--dataset`
+(default `terminal-bench@2.0`), `--agent`, `--attempts` and `--concurrent` are passed to Harbor. Harbor's own job
+folders, with every trial's log, stay in `results/tbench/`. See `quality/terminal-bench/NOTICE.md`.
+
+### Tests graded by a judge
+
+`hle` answers are written freely ("about 3.2 eV"), so code cannot check them; HLE's own scorer asks a second model.
+That makes the score depend on the judge, so it never happens by default: `bun run quality --suite hle` refuses to start
+without a judge, `quality:fetch all` skips it and `scripts/head-to-head.sh` never runs it.
+
+```bash
+HF_TOKEN=hf_yourtoken bun run quality:fetch hle      # a gated dataset: accept its terms on Hugging Face first
+bun run quality --suite hle --limit 200 --judge "Claude via LiteLLM" --max-tokens 4096
+bun run quality --suite hle --limit 200 --judge-url http://192.168.1.60:4000 --judge-model claude-opus --text-only
+```
+
+`--judge` names a machine in `race.config.json` (a LiteLLM router entry pointing at a hosted model works well);
+`--judge-url` and `--judge-model` name any OpenAI-compatible server, with its key, if any, in `JUDGE_API_KEY`. The judge
+gets HLE's own judge prompt. The results file records the judge and its reading of every answer, the table heads the
+score RIGHT (JUDGED), and NOT GRADED counts questions the judge did not answer (counted as not right). `--text-only`
+leaves out the questions with a picture. Artificial Analysis's HLE-Diamond subset is not published, so this runs the
+published set. Say which judge you used whenever you publish an HLE score.
 
 ## Thinking models
 
@@ -671,6 +753,10 @@ what the server measured; nothing on the page times anything itself.
 - **First word** — the first streamed delta carrying non-empty text. It checks `delta.content`,
   `delta.reasoning` and `delta.reasoning_content`, and records **which** field it was. A model
   that streams its thinking first has not said its first word of reply, and the screen says so.
+- **First answer** — the first delta in `delta.content`: when the reply itself starts. For a thinking
+  model this comes after the thinking ("answer starts 14.20s" beside the first word); for any
+  other model it is the first word. Artificial Analysis calls this time to first answer token.
+  Logged as `firstAnswerSec`, in the sweep table and CSV (`first_answer_sec_*`) and on the results page.
 - **Speed** — see below.
 - **Total** — start to end of stream.
 
@@ -826,6 +912,8 @@ the on-screen design come from that project. Thank you to NetworkChuck for build
 What this version adds is listed in [NOTICE.md](NOTICE.md). The original repository's data, writing and
 media are under their own licences and are not part of this one.
 
-The quality tests use **IFEval** (Google Research, Apache 2.0), **MMLU-Pro** (TIGER-Lab, MIT), **MMLU** (Hendrycks et al., MIT),
+The quality tests use **MMMU-Pro** (Yue et al., Apache 2.0), **SciCode** (Tian et al., Apache 2.0; its `scicode` package runs inside the sandbox
+image), **Humanity's Last Exam** (CAIS and Scale AI, MIT; its system and judge prompts are copied), **Terminal-Bench** through **Harbor**
+(Laude Institute, Apache 2.0; run, not copied), **IFEval** (Google Research, Apache 2.0), **MMLU-Pro** (TIGER-Lab, MIT), **MMLU** (Hendrycks et al., MIT),
 **GSM8K** (OpenAI, MIT) and **MATH-500** (OpenAI, from Hendrycks et al.), and a long-context test modelled on **RULER** (NVIDIA,
 Apache 2.0) and needle-in-a-haystack (Kamradt, MIT). Sources, papers and licences are in each `quality/<test>/NOTICE.md`.

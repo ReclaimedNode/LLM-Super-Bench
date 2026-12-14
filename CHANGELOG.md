@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- **Time to first answer.** For a model that thinks before it answers, FIRST WORD is the first word of its thinking.
+  Each race now also records when the reply itself starts (`firstAnswerSec`, the first text in `delta.content`). The
+  race shows "answer starts N s" beside the first word; the sweep table has a FIRST ANSWER column; the sweep CSV gains
+  `first_answer_sec_median/min/max` after the first-word columns, and the results page's CSV `first_answer_median/min/max`
+  with a First answer chart. Anything reading either CSV by column position after the first-word columns needs to read
+  by name instead. Older run files without it still load and show it blank.
+- **MMMU-Pro** (`--suite mmmu-pro`): 1,730 questions about pictures, 10 options, for models that take pictures.
+  `quality:fetch mmmu-pro` saves every picture beside the questions, since the dataset's picture links expire.
+- **SciCode** (`--suite scicode`): 65 scientific coding problems asked step by step on the model's own earlier code, as
+  the authors' harness does, each step run against the test's own test cases in a Docker sandbox (no network, 4 GB,
+  2 CPUs, read-only disk, time limit). Reports PROBLEMS RIGHT and STEPS RIGHT. The sandbox image is built on first use
+  from `quality/scicode/sandbox/`. Its `test_data.h5` comes from the authors' Google Drive by hand.
+- **Terminal-Bench** (`bun run tbench`): runs Terminal-Bench through its own harness, Harbor, against each machine's
+  address, and reads the results back into an ordinary quality results file. `tbench import` reads a Harbor job made
+  earlier.
+- **Humanity's Last Exam** (`--suite hle`), graded by a judge model with HLE's own judge prompt. **Off by default**: it
+  runs only with `--judge <machine>` or `--judge-url <url> --judge-model <id>`, is skipped by `quality:fetch all`, and is
+  never run by `scripts/head-to-head.sh`. Results record the judge and its reading of each answer; NOT GRADED counts
+  answers the judge did not grade.
+- Quality questions can carry a system message and pictures, be graded by code that takes time (a sandbox, a judge),
+  or ask several times in order. `scripts/head-to-head.sh` gains `vision`, `scicode` and `tbench` parts, run only when
+  named.
+
 - **Sustained streams.** A sweep over two or more stream counts now ends with the most streams each machine carried
   cleanly at each prompt size: every run finished, no stream failed, and no more streams than the machine runs at once.
   The climb stops at the first stream count that was not clean and says what was wrong there. When nothing failed the

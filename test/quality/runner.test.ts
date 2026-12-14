@@ -86,7 +86,7 @@ describe("runQuality", () => {
 
 describe("the command line and the saved file", () => {
   test("arguments", () => {
-    expect(parseQualityArgs([])).toEqual({ ok: true, args: { suite: "ifeval", sizes: ["4k", "8k", "16k", "32k"], limit: null, machines: null, maxTokens: 1024, streams: 1 } });
+    expect(parseQualityArgs([])).toEqual({ ok: true, args: { suite: "ifeval", sizes: ["4k", "8k", "16k", "32k"], limit: null, machines: null, maxTokens: 1024, streams: 1, textOnly: false, background: false, sandboxTimeoutSec: 600, docker: "docker" } });
     const p = parseQualityArgs(["--limit", "60", "--machines", "A,B", "--max-tokens", "2048", "--thinking", "off", "--streams", "4"]);
     expect(p.ok && p.args).toMatchObject({ limit: 60, machines: ["A", "B"], maxTokens: 2048, thinking: "off", streams: 4 });
     expect(parseQualityArgs(["--limit", "0"]).ok).toBe(false);

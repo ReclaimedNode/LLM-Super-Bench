@@ -48,6 +48,7 @@ export function presetRank(id) {
 
 export const METRICS = [
   { key: "firstWordSec", label: "First word", unit: () => "seconds", lowerBetter: true, digits: 2, note: "Seconds until the first word of the reply. Lower is better." },
+  { key: "firstAnswerSec", label: "First answer", unit: () => "seconds", lowerBetter: true, digits: 2, note: "Seconds until the reply itself starts, after any thinking. The same as first word for a model that does not think. Lower is better." },
   { key: "speed", label: "Speed", unit: (r) => `${r?.speedUnit ?? "tokens/sec"}`, lowerBetter: false, digits: 1, note: "How fast one stream writes. Higher is better." },
   { key: "throughput", label: "Throughput", unit: (r) => `${r?.speedUnit ?? "tokens/sec"}`, lowerBetter: false, digits: 1, note: "Every stream together. Higher is better.", needsStreams: true },
   { key: "promptSpeed", label: "Prompt speed", unit: () => "prompt tokens/sec", lowerBetter: false, digits: 0, note: "Prompt tokens divided by seconds to the first word. Higher is better. Blank when it would be a guess." },
@@ -128,6 +129,8 @@ export function readRunFile(raw) {
       finished: finite(r.finished) ?? 0,
       speedUnit: r.speedUnit === "chunks/sec" ? "chunks/sec" : "tokens/sec",
       firstWordSec: cleanSpread(r.firstWordSec),
+      // Absent in files from before it was measured.
+      firstAnswerSec: cleanSpread(r.firstAnswerSec),
       speed: cleanSpread(r.speed),
       throughput: cleanSpread(r.throughput),
       promptSpeed: cleanSpread(r.promptSpeed),
@@ -263,6 +266,7 @@ export function rowsToCsv(series) {
   const head = [
     "source", "machine", "prompt_size", "prompt_tokens", "streams", "repeats", "finished", "speed_unit",
     "first_word_median", "first_word_min", "first_word_max",
+    "first_answer_median", "first_answer_min", "first_answer_max",
     "speed_median", "speed_min", "speed_max",
     "throughput_median", "throughput_min", "throughput_max",
     "prompt_speed_median", "prompt_speed_min", "prompt_speed_max",
@@ -277,7 +281,7 @@ export function rowsToCsv(series) {
     for (const r of s.rows) {
       out.push([
         safeText(s.source), safeText(s.label), r.preset, r.promptTokens, r.concurrency, r.repeats, r.finished, r.speedUnit,
-        ...trio(r.firstWordSec), ...trio(r.speed), ...trio(r.throughput), ...trio(r.promptSpeed), ...trio(r.totalSec),
+        ...trio(r.firstWordSec), ...trio(r.firstAnswerSec), ...trio(r.speed), ...trio(r.throughput), ...trio(r.promptSpeed), ...trio(r.totalSec),
         r.failedStreams ?? "", r.memory?.hostPeakGb ?? "", r.memory?.hostTotalGb ?? "", r.memory?.gpuPeakGb ?? "", r.memory?.gpuTotalGb ?? "", r.memory?.swapPeakGb ?? "", r.memory?.samples ?? "",
         safeText(setup.engine), safeText(setup.modelFile), setup.quant, safeText(setup.build), setup.slots, setup.contextPerSlot, safeText(setup.notes),
         s.file.settings.maxTokens, s.file.settings.thinking,

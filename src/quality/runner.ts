@@ -8,7 +8,9 @@
 
 import { scoreResults, byRule, APPROXIMATE_INSTRUCTIONS } from "./ifeval.ts";
 import type { PromptResult, Score } from "./ifeval.ts";
-import type { Question } from "./suite.ts";
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
+import type { AskExtras, Question } from "./suite.ts";
 import type { LaneConfig } from "../types.ts";
 
 export interface Answer {
@@ -41,11 +43,40 @@ function readReply(body: unknown): Answer {
   };
 }
 
-export async function ask(lane: LaneConfig, prompt: string, o: AskOptions): Promise<Answer> {
+const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp" };
+
+/** A picture as the URL a chat request carries: data: and https: URLs as they are, a file read and inlined. */
+export async function imageUrl(image: string): Promise<string> {
+  if (/^(data:|https?:)/i.test(image)) return image;
+  const type = IMAGE_TYPES[extname(image).toLowerCase()] ?? "image/png";
+  return `data:${type};base64,${Buffer.from(await readFile(image)).toString("base64")}`;
+}
+
+/** The chat messages for one question: an optional system message, then the question with any pictures. */
+export async function buildMessages(prompt: string, extras: AskExtras = {}): Promise<unknown[]> {
+  const messages: unknown[] = [];
+  if (extras.system) messages.push({ role: "system", content: extras.system });
+  if (!extras.images || extras.images.length === 0) {
+    messages.push({ role: "user", content: prompt });
+  } else {
+    const parts: unknown[] = [{ type: "text", text: prompt }];
+    for (const image of extras.images) parts.push({ type: "image_url", image_url: { url: await imageUrl(image) } });
+    messages.push({ role: "user", content: parts });
+  }
+  return messages;
+}
+
+export async function ask(lane: LaneConfig, prompt: string, o: AskOptions, extras: AskExtras = {}): Promise<Answer> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (lane.apiKey) headers.Authorization = `Bearer ${lane.apiKey}`;
   const timeout = AbortSignal.timeout(o.timeoutMs);
   const signal = o.signal ? AbortSignal.any([timeout, o.signal]) : timeout;
+  let messages: unknown[];
+  try {
+    messages = await buildMessages(prompt, extras);
+  } catch (err) {
+    return { text: "", thinkingOnly: false, truncated: false, error: `Could not read a picture for this question: ${err instanceof Error ? err.message : String(err)}` };
+  }
   try {
     const response = await (o.fetchImpl ?? fetch)(`${lane.baseUrl}/v1/chat/completions`, {
       method: "POST",
@@ -53,7 +84,7 @@ export async function ask(lane: LaneConfig, prompt: string, o: AskOptions): Prom
       signal,
       body: JSON.stringify({
         model: lane.model,
-        messages: [{ role: "user", content: prompt }],
+        messages,
         stream: false,
         max_tokens: o.maxTokens,
         temperature: 0,
@@ -87,6 +118,8 @@ export interface MachineQuality {
   errors: number;
   truncated: number;
   thinkingOnly: number;
+  /** Questions the grader could not grade (a judge that did not answer). Counted as not right. Absent when nothing was judged. */
+  ungraded?: number;
   score: Score;
   /** Rules whose check rests on a rough language guess, counted so the page can say so. */
   approximateRules: number;
@@ -118,8 +151,16 @@ export async function runQuality(o: RunQualityOptions): Promise<MachineQuality[]
         while (next < o.questions.length && !o.signal?.aborted) {
           const i = next++;
           const q = o.questions[i]!;
-          const answer = await ask(lane, q.prompt, { maxTokens: o.maxTokens, extraBody, timeoutMs: o.timeoutMs, fetchImpl: o.fetchImpl, signal: o.signal });
-          const checked = q.check(answer.text);
+          const opts: AskOptions = { maxTokens: o.maxTokens, extraBody, timeoutMs: o.timeoutMs, fetchImpl: o.fetchImpl, signal: o.signal };
+          let answer: Answer;
+          let checked: PromptResult;
+          if (q.solve) {
+            ({ result: checked, answer } = await q.solve((prompt, extras) => ask(lane, prompt, opts, extras)));
+          } else {
+            answer = await ask(lane, q.prompt, opts, { system: q.system, images: q.images });
+            // An answer that never came is not graded: no code is run and no judge is asked about nothing.
+            checked = q.grade && answer.error === null && answer.text.trim() !== "" ? await q.grade(answer.text) : q.check(answer.text);
+          }
           outcomes[i] = {
             ...checked,
             truncated: answer.truncated,
@@ -146,6 +187,7 @@ export function summarize(laneId: string, asked: number, outcomes: QuestionOutco
     errors: outcomes.filter((x) => x.error !== null).length,
     truncated: outcomes.filter((x) => x.truncated).length,
     thinkingOnly: outcomes.filter((x) => x.thinkingOnly).length,
+    ...(outcomes.some((x) => x.ungraded) ? { ungraded: outcomes.filter((x) => x.ungraded).length } : {}),
     score: scoreResults(outcomes),
     approximateRules: outcomes.flatMap((x) => x.rules).filter((r) => APPROXIMATE_INSTRUCTIONS.has(r.id)).length,
     byRule: byRule(outcomes),
