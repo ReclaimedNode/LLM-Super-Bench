@@ -203,7 +203,7 @@ export function formatTable(file: QualityFile): string {
   const scicode = file.benchmark.id === "scicode";
   const loose = SUITES[file.benchmark.id]?.hasLoose ?? true;
   const judged = file.judge !== undefined;
-  const head = ifeval ? "PROMPTS RIGHT (STRICT)" : scicode ? "PROBLEMS RIGHT" : judged ? "RIGHT (JUDGED)" : loose ? "RIGHT (STRICT)" : "RIGHT";
+  const head = ifeval ? "PROMPTS RIGHT (STRICT)" : scicode ? "PROBLEMS RIGHT" : file.benchmark.id === "terminal-bench" ? "TASKS PASSED" : judged ? "RIGHT (JUDGED)" : loose ? "RIGHT (STRICT)" : "RIGHT";
   const rows = [["MACHINE", head, ...(loose ? ["LOOSE"] : []), ...(ifeval ? ["RULES RIGHT"] : []), ...(scicode ? ["STEPS RIGHT"] : []), "NO REPLY", "CUT OFF", "ONLY THINKING", ...(judged ? ["NOT GRADED"] : [])]];
   for (const m of file.machines) {
     const r = m.result;

@@ -240,7 +240,7 @@ async function save(file: QualityFile): Promise<string> {
 }
 
 function report(file: QualityFile, saved: string): void {
-  console.log("\n" + formatTable(file).replace("RIGHT (STRICT)", "TASKS PASSED").replace(/^MACHINE( +)RIGHT/, "MACHINE$1TASKS PASSED"));
+  console.log("\n" + formatTable(file));
   console.log(`\nSaved ${saved}.`);
   console.log(`Terminal-Bench (${file.options?.dataset}, agent ${file.options?.agent}), ${file.benchmark.questions} task(s). NO REPLY counts attempts that ended in an error before the task's tests ran; they are counted as failed.`);
 }

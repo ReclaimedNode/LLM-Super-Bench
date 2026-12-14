@@ -355,7 +355,9 @@ export function readDetails(
 
   // vLLM has no /props. It lists the model's real path or Hugging Face name as `root`, and the longest
   // request it accepts as `max_model_len`, and it says its version at /version.
-  const vllm = str(first?.owned_by) === "vllm" || num(first?.max_model_len) !== null;
+  // TensorFold answers llama.cpp's /props and lists max_model_len like vLLM, but names itself in owned_by.
+  const tensorfold = str(first?.owned_by)?.toLowerCase() === "tensorfold";
+  const vllm = !tensorfold && (str(first?.owned_by) === "vllm" || num(first?.max_model_len) !== null);
   const modelPath = str(props?.model_path) ?? (vllm ? str(first?.root) : null);
   const modelFile = modelPath ? baseName(modelPath) : null;
   const version = str(obj(answers.version)?.version);
@@ -365,7 +367,7 @@ export function readDetails(
 
   const listed = Array.isArray(obj(answers.models)?.data) ? (obj(answers.models)!.data as unknown[]) : null;
   const other = readEngine(str(first?.id), first, { models: listed, configuredModel: lane.model ?? null, ...(answers.extra ?? {}) });
-  const engine = lane.engine ?? (props !== null && (props.model_path !== undefined || props.build_info !== undefined) ? "llama.cpp" : vllm ? "vLLM" : other.engine);
+  const engine = lane.engine ?? (tensorfold ? "TensorFold" : props !== null && (props.model_path !== undefined || props.build_info !== undefined) ? "llama.cpp" : vllm ? "vLLM" : other.engine);
 
   const modalities = obj(props?.modalities);
   const vision = typeof modalities?.vision === "boolean" ? modalities.vision : null;

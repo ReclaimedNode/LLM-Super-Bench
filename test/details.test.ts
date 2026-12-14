@@ -209,3 +209,10 @@ describe("the setup travels with the results", () => {
     expect(line).toEndWith('llama.cpp,Foo-Q8_0.gguf,Q8_0,b1,2,131072,"a, b",512,low,0,,');
   });
 });
+
+test("TensorFold is named from its model list, even though it answers /props like llama.cpp", () => {
+  const models = { object: "list", data: [{ id: "DeepSeek-V4.1-Flash", object: "model", owned_by: "tensorfold", max_model_len: 524288 }] };
+  const props = { build_info: "tf-1", total_slots: 4, default_generation_settings: { n_ctx: 524288 } };
+  expect(readDetails({ label: "Studio" }, "lane-0", { props, slots: null, models }).engine).toBe("TensorFold");
+  expect(readDetails({ label: "Studio", engine: "Mine" }, "lane-0", { props, slots: null, models }).engine).toBe("Mine");
+});
