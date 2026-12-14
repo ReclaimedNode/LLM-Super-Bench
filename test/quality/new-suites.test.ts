@@ -91,6 +91,17 @@ describe("MMMU-Pro", () => {
       const out = (await saveMmmuProImages(dir, f)({ ...raw, image_1: { src: "https://signed/1", width: 5, height: 6 }, image_2: null }, 7)) as Record<string, unknown>;
       expect(out.image_1).toEqual({ file: "images/7_1.jpg", width: 5, height: 6 });
       expect([...(await readFile(join(dir, "images/7_1.jpg")))]).toEqual([9, 9]);
+      // A refused link is replaced with a freshly signed one from the same row.
+      const tried: string[] = [];
+      const g = (async (url: string) => {
+        tried.push(url);
+        return url === "https://signed/new" ? new Response(new Uint8Array([1]), { headers: { "content-type": "image/png" } }) : new Response("AccessDenied", { status: 403 });
+      }) as unknown as typeof fetch;
+      const again = (await saveMmmuProImages(dir, g, {}, async () => {})({ ...raw, image_1: { src: "https://signed/old" }, image_2: null }, 8, async () => ({ image_1: { src: "https://signed/new" } }))) as Record<string, unknown>;
+      expect(tried).toEqual(["https://signed/old", "https://signed/new"]);
+      expect(again.image_1).toEqual({ file: "images/8_1.png" });
+      const never = (async () => new Response("AccessDenied", { status: 403 })) as unknown as typeof fetch;
+      await expect(saveMmmuProImages(dir, never, {}, async () => {})({ ...raw, image_1: { src: "https://x" }, image_2: null }, 9)).rejects.toThrow("HTTP 403 (AccessDenied)");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -296,6 +307,9 @@ describe("SciCode", () => {
     const text = JSON.stringify({ ...row, sub_steps: row.sub_steps }) + "\n";
     expect(questionsFromText("scicode", text, { limit: null, anyCount: true }).ok).toBe(true);
     expect(sciCodeRow({ problem_id: "1", required_dependencies: "", sub_steps: [{ step_number: "1.1" }] })).toBeNull();
+    // A supplied step, as published: no return line, no test cases.
+    const given = sciCodeRow({ problem_id: "13", required_dependencies: "", sub_steps: [{ step_number: "13.6", step_description_prompt: "d", step_background: "", function_header: "class Maxwell:", return_line: null, test_cases: [] }] });
+    expect(given!.sub_steps[0]!.return_line).toBe("");
   });
 });
 

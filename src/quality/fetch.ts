@@ -76,7 +76,7 @@ async function hfPage(src: HfSource, offset: number, f: Fetch, pause: (ms: numbe
 
 export interface DownloadExtras {
   /** Called on each row as its page arrives (before the next page), so short-lived links in it can be used in time. */
-  transform?: (row: unknown, index: number) => Promise<unknown>;
+  transform?: (row: unknown, index: number, fresh: () => Promise<unknown>) => Promise<unknown>;
   /**
    * The service cuts very large cells (a picture written out as text) to keep a page small. Ask again for
    * such a row on its own; if it is still cut, the row is kept with `_truncated` naming the cut cells.
@@ -105,7 +105,12 @@ export async function downloadHf(
       }
       let row = entry.row;
       if ((entry.truncated_cells?.length ?? 0) > 0) row = { ...(row as object), _truncated: entry.truncated_cells };
-      if (extras.transform) row = await extras.transform(row, offset + i);
+      if (extras.transform) {
+        const at = offset + i;
+        // The same row asked for again, for links that were refused or ran out.
+        const fresh = async () => (await hfPage(src, at, f, pause, 1)).rows[0]?.row ?? null;
+        row = await extras.transform(row, at, fresh);
+      }
       lines.push(JSON.stringify(row));
     }
     if (page.rows.length === 0) break;
@@ -182,8 +187,13 @@ async function fetchSciCodeFiles(f: Fetch): Promise<string[]> {
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/webp": "webp", "image/bmp": "bmp" };
 
 /** Saves each of a row's pictures to images/ and puts the file in place of its temporary link. */
-export function saveMmmuProImages(dir: string, f: Fetch): (row: unknown, index: number) => Promise<unknown> {
-  return async (raw, index) => {
+export function saveMmmuProImages(
+  dir: string,
+  f: Fetch,
+  env: Record<string, string | undefined> = process.env,
+  pause: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): (row: unknown, index: number, fresh?: () => Promise<unknown>) => Promise<unknown> {
+  return async (raw, index, fresh) => {
     const row = { ...(raw as Record<string, unknown>) };
     await mkdir(resolve(dir, "images"), { recursive: true });
     await Promise.all(
@@ -191,11 +201,17 @@ export function saveMmmuProImages(dir: string, f: Fetch): (row: unknown, index: 
         const v = row[field] as { src?: unknown; width?: unknown; height?: unknown } | null | undefined;
         if (v === null || v === undefined) return;
         if (typeof v.src !== "string") throw new Error(`row ${index} ${field} has no picture link`);
+        let src = v.src;
         let last = "";
-        for (let attempt = 0; attempt < 4; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
           try {
-            const response = await f(v.src, { signal: AbortSignal.timeout(60_000) });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            // A refused link is asked for again with a new signature; the last tries add the Hugging Face token, if set.
+            const headers: Record<string, string> = attempt >= 3 ? hfHeaders(env) : {};
+            const response = await f(src, { signal: AbortSignal.timeout(60_000), headers });
+            if (!response.ok) {
+              const body = (await response.text().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 160);
+              throw new Error(`HTTP ${response.status}${body ? ` (${body})` : ""}`);
+            }
             const type = (response.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
             const file = `images/${index}_${k + 1}.${IMAGE_EXT[type] ?? "png"}`;
             await writeFile(resolve(dir, file), new Uint8Array(await response.arrayBuffer()));
@@ -203,7 +219,12 @@ export function saveMmmuProImages(dir: string, f: Fetch): (row: unknown, index: 
             return;
           } catch (err) {
             last = err instanceof Error ? err.message : String(err);
-            await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+            await pause(1000 * 2 ** Math.min(attempt, 3));
+            if (fresh) {
+              const again = (await fresh().catch(() => null)) as Record<string, unknown> | null;
+              const next = (again?.[field] as { src?: unknown } | null | undefined)?.src;
+              if (typeof next === "string") src = next;
+            }
           }
         }
         throw new Error(`row ${index} ${field}: picture download failed: ${last}`);

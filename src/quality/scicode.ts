@@ -45,8 +45,11 @@ export function sciCodeRow(raw: unknown): SciCodeRow | null {
   const r = raw as Record<string, unknown>;
   if (typeof r?.problem_id !== "string" || typeof r.required_dependencies !== "string" || !Array.isArray(r.sub_steps) || r.sub_steps.length === 0) return null;
   for (const s of r.sub_steps as Record<string, unknown>[]) {
-    if (typeof s?.step_number !== "string" || typeof s.step_description_prompt !== "string" || typeof s.function_header !== "string" || typeof s.return_line !== "string") return null;
+    if (typeof s?.step_number !== "string" || typeof s.step_description_prompt !== "string" || typeof s.function_header !== "string") return null;
     if (!Array.isArray(s.test_cases) || !s.test_cases.every((t) => typeof t === "string")) return null;
+    // The steps the authors supply (13.6, 62.1, 76.3) are published with no return line and no test cases.
+    if (s.return_line === null || s.return_line === undefined) s.return_line = "";
+    if (typeof s.return_line !== "string") return null;
     if (typeof s.step_background !== "string") s.step_background = "";
   }
   return { problem_id: r.problem_id, problem_name: String(r.problem_name ?? ""), required_dependencies: r.required_dependencies, sub_steps: r.sub_steps as SciCodeStep[] };
