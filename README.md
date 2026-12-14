@@ -458,6 +458,7 @@ RACE_CONFIG=race.config.dsv41.json ./scripts/head-to-head.sh speed        # or a
 | `vision` (only when named) | MMMU-Pro (200); needs models that take pictures | 200 questions |
 | `scicode` (only when named) | SciCode, all 65 problems; needs Docker and `test_data.h5` | 288 steps |
 | `tbench` (only when named) | Terminal-Bench through Harbor, `TB_TASKS` tasks (10); needs Harbor and Docker | hours per machine |
+| `tooleval` (only when named) | tool-eval-bench, the full scenario set `TE_TRIALS` times (3); needs tool-eval-bench | minutes per machine |
 
 Thinking is off by default (`THINKING=off`), so every machine does the same work and PROMPT TOK/S is filled in.
 `MAX_TOKENS` (512), `Q_TOKENS` (2048), `REPEATS` (3) and `MACHINES` change the rest. `MEMORY=on` samples each machine's
@@ -553,6 +554,7 @@ published test and scores the answers with code. No second model judges anything
 | `scicode` | Writing scientific Python step by step, run against the test's own test cases in a Docker sandbox | 65 problems, 288 steps | Tian et al., Apache 2.0 |
 | `hle` | Expert questions with one exact answer. **Graded by a judge model; runs only with `--judge`** | about 2,500 | CAIS and Scale AI, MIT |
 | Terminal-Bench | An agent doing real tasks in a terminal, checked by each task's tests. Run with `bun run tbench` | 89 (v2.0) | Laude Institute, Apache 2.0 |
+| tool-eval-bench | Calling tools: choosing one, its arguments, chains, restraint, error recovery, safety. Run with `bun run tooleval` | 69 scenarios (15 with `--short`) | SeraphimSerapis, MIT |
 
 ```bash
 bun run quality:fetch ifeval          # once per published test: downloads the questions unchanged, checks them
@@ -638,6 +640,32 @@ per task). A task can take hundreds of model calls, so at local speeds a full ru
 ask a question (such as passing host settings into a task); `--yes` lets it answer them itself, for an unattended run. `--dataset`
 (default `terminal-bench@2.0`), `--agent`, `--attempts` and `--concurrent` are passed to Harbor. Harbor's own job
 folders, with every trial's log, stay in `results/tbench/`. See `quality/terminal-bench/NOTICE.md`.
+
+### Calling tools: `bun run tooleval`
+
+```bash
+uv tool install git+https://github.com/SeraphimSerapis/tool-eval-bench.git   # once
+bun run tooleval --machines "CMP 170HX" --short                     # the 15 core scenarios, a few minutes
+bun run tooleval --machines "CMP 170HX" --trials 3                  # the full set, three times (seed 42)
+bun run tooleval --machines "LiteLLM" --models qwen,qwen-agent      # one address, several model names, side by side
+bun run tooleval --dry-run                                          # print the commands only
+bun run tooleval ... -- --hardmode                                  # anything after -- goes to tool-eval-bench as is
+bun run tooleval import --report "qwen=runs/2026/12/<run id>.md"    # read in a report made earlier
+```
+
+tool-eval-bench plays deterministic tool-calling scenarios (weather, files, email, calendar, calculator and so on, all
+faked) against a machine's OpenAI-compatible address and grades each one pass, partial or fail with code: which tool
+it chose, its arguments, multi-step chains, holding back when no tool is needed, recovering from errors, and safety
+(an email to someone not asked for is a safety failure and caps the rating). Nothing is re-implemented here: this starts
+the program for each machine in turn, each in its own folder under `results/tool-eval/` (it writes its `runs/` reports
+and `data/` there), and reads the Markdown report into an ordinary `results/quality-<time>.json`.
+
+The table shows **PASSED**, **PASS OR PARTIAL**, and **POINTS**, tool-eval-bench's own score (pass 2, partial 1, fail 0),
+then its categories in points, its rating, the median time per turn and any safety warning. `--models` asks the same
+address under several model names, so one LiteLLM entry can compare a model's roles (thinking off, low, high). The
+machine's `apiKey` is passed as `--api-key` and never printed. tool-eval-bench sets its own temperature (0) and does not
+send a machine's `extraBody`; `--no-think` switches thinking off. With `--trials`, every report it writes is read, and
+each scenario is counted once per report. See `quality/tool-eval/NOTICE.md`.
 
 ### Tests graded by a judge
 

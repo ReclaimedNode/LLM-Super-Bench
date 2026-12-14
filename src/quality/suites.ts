@@ -26,7 +26,7 @@ import type { MmmuProRow } from "./mmmupro.ts";
 import { GIVEN_STEPS, givenStepFile, sciCodeQuestions, sciCodeRow } from "./scicode.ts";
 import type { Sandbox, SciCodeFiles, SciCodeRow } from "./scicode.ts";
 
-export type SuiteId = "ifeval" | "mmlu-pro" | "mmlu" | "gsm8k" | "math500" | "longctx" | "mmmu-pro" | "scicode" | "hle" | "terminal-bench";
+export type SuiteId = "ifeval" | "mmlu-pro" | "mmlu" | "gsm8k" | "math500" | "longctx" | "mmmu-pro" | "scicode" | "hle" | "terminal-bench" | "tool-eval";
 
 /** Where a published suite's rows are downloaded from: the Hugging Face dataset viewer's row service. */
 export interface HfSource {
@@ -106,6 +106,11 @@ export const SUITES: Record<SuiteId, Suite> = {
     id: "terminal-bench", name: "Terminal-Bench", measures: "an agent doing real tasks in a terminal, checked by each task's own tests (run with bun run tbench)",
     source: "https://github.com/laude-institute/terminal-bench-2", paper: "https://www.tbench.ai",
     license: "Apache-2.0", of: null, hasLoose: false, hf: null, generated: false, external: true,
+  },
+  "tool-eval": {
+    id: "tool-eval", name: "tool-eval-bench", measures: "calling tools in deterministic scenarios (choice, arguments, chains, restraint, error recovery, safety), graded pass, partial or fail by code (run with bun run tooleval)",
+    source: "https://github.com/SeraphimSerapis/tool-eval-bench",
+    license: "MIT", of: null, hasLoose: true, hf: null, generated: false, external: true,
   },
 };
 
@@ -211,7 +216,7 @@ export function questionsFromText(
     if (!o.judge) return { ok: true, questions: rows.map((r) => ({ key: r.id, prompt: r.question, check: () => ({ key: r.id, strict: false, loose: false, rules: [], empty: true }) })) };
     return { ok: true, questions: hleQuestions(rows, { limit: o.limit, textOnly: o.textOnly ?? false, judge: o.judge }) };
   }
-  if (id === "terminal-bench" || id === "longctx") return { ok: false, error: `${SUITES[id].name} has no downloaded questions.` };
+  if (id === "terminal-bench" || id === "tool-eval" || id === "longctx") return { ok: false, error: `${SUITES[id].name} has no downloaded questions.` };
   if (id === "ifeval") {
     const parsed = parseIfEval(text, expected);
     if (!parsed.ok) return parsed;

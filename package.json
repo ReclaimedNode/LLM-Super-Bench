@@ -27,6 +27,7 @@
     "quality": "bun run src/quality/cli.ts",
     "quality:fetch": "bun run src/quality/fetch.ts",
     "update": "bun run src/updatecli.ts",
-    "tbench": "bun run src/quality/tbench.ts"
+    "tbench": "bun run src/quality/tbench.ts",
+    "tooleval": "bun run src/quality/tooleval.ts"
   }
 }

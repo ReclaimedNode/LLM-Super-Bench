@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **tool-eval-bench** (`bun run tooleval`): runs tool-eval-bench, a deterministic tool-calling benchmark, against each
+  machine's address, one at a time, and reads its Markdown report back into an ordinary quality results file: PASSED,
+  PASS OR PARTIAL and POINTS (its own score), its categories, rating, median turn time and safety warnings. `--models`
+  compares several model names at one address (such as LiteLLM roles). `tooleval import` reads reports made earlier.
+  `scripts/head-to-head.sh` gains a `tooleval` part, run only when named.
 - **Time to first answer.** For a model that thinks before it answers, FIRST WORD is the first word of its thinking.
   Each race now also records when the reply itself starts (`firstAnswerSec`, the first text in `delta.content`). The
   race shows "answer starts N s" beside the first word; the sweep table has a FIRST ANSWER column; the sweep CSV gains

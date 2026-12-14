@@ -12,7 +12,7 @@
  *
  * Tests: ifeval, mmlu-pro, mmlu, gsm8k, math500, longctx, mmmu-pro, scicode, hle. A published test needs its
  * questions once: bun run quality:fetch <test>. Writes results/quality-<time>.json.
- * Terminal-Bench is run by its own harness: bun run tbench.
+ * Terminal-Bench is run by its own harness: bun run tbench. tool-eval-bench by its own program: bun run tooleval.
  * Exit status: 0 when it finished, 1 when it could not, 2 for bad arguments.
  */
 
@@ -69,6 +69,7 @@ export function parseQualityArgs(argv: string[]): { ok: true; args: QualityArgs 
       case "--suite": {
         const v = next() ?? "";
         if (v === "terminal-bench") return { ok: false, error: "Terminal-Bench is run by its own harness. Use:  bun run tbench" };
+        if (v === "tool-eval") return { ok: false, error: "tool-eval-bench is run by its own program. Use:  bun run tooleval" };
         if (!isSuiteId(v) || !QUALITY_SUITE_IDS.includes(v)) return { ok: false, error: `Unknown test "${v}". Choose from: ${QUALITY_SUITE_IDS.join(", ")}.` };
         args.suite = v;
         break;
@@ -203,14 +204,17 @@ export function formatTable(file: QualityFile): string {
   const scicode = file.benchmark.id === "scicode";
   const loose = SUITES[file.benchmark.id]?.hasLoose ?? true;
   const judged = file.judge !== undefined;
-  const head = ifeval ? "PROMPTS RIGHT (STRICT)" : scicode ? "PROBLEMS RIGHT" : file.benchmark.id === "terminal-bench" ? "TASKS PASSED" : judged ? "RIGHT (JUDGED)" : loose ? "RIGHT (STRICT)" : "RIGHT";
-  const rows = [["MACHINE", head, ...(loose ? ["LOOSE"] : []), ...(ifeval ? ["RULES RIGHT"] : []), ...(scicode ? ["STEPS RIGHT"] : []), "NO REPLY", "CUT OFF", "ONLY THINKING", ...(judged ? ["NOT GRADED"] : [])]];
+  const toolEval = file.benchmark.id === "tool-eval";
+  const head = ifeval ? "PROMPTS RIGHT (STRICT)" : scicode ? "PROBLEMS RIGHT" : file.benchmark.id === "terminal-bench" ? "TASKS PASSED" : toolEval ? "PASSED" : judged ? "RIGHT (JUDGED)" : loose ? "RIGHT (STRICT)" : "RIGHT";
+  const rows = [["MACHINE", head, ...(loose ? [toolEval ? "PASS OR PARTIAL" : "LOOSE"] : []), ...(toolEval ? ["POINTS"] : []), ...(ifeval ? ["RULES RIGHT"] : []), ...(scicode ? ["STEPS RIGHT"] : []), "NO REPLY", "CUT OFF", "ONLY THINKING", ...(judged ? ["NOT GRADED"] : [])]];
   for (const m of file.machines) {
     const r = m.result;
     rows.push([
       m.label,
       pct(r.score.promptStrict),
       ...(loose ? [pct(r.score.promptLoose)] : []),
+      // tool-eval-bench's own score: pass 2 points, partial 1, so the mean of the two shares.
+      ...(toolEval ? [pct((r.score.promptStrict + r.score.promptLoose) / 2)] : []),
       ...(ifeval || scicode ? [pct(r.score.ruleStrict)] : []),
       String(r.errors),
       String(r.truncated),

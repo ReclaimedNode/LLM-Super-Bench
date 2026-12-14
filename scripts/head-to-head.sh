@@ -16,6 +16,7 @@
 #   vision   MMMU-Pro 200 (needs models that take pictures)
 #   scicode  SciCode, all 65 problems (needs Docker and quality/scicode/test_data.h5; runs the model's code in a sandbox)
 #   tbench   Terminal-Bench through Harbor, TB_TASKS tasks (needs Harbor and Docker; hours per machine)
+#   tooleval tool-eval-bench, the full scenario set TE_TRIALS times (needs tool-eval-bench; minutes per machine)
 # HLE is never run from here: it is graded by a second model, so run it yourself with --judge.
 #
 # Settings (environment):
@@ -25,6 +26,7 @@
 #   Q_TOKENS     reply length for the quality parts (default 2048)
 #   REPEATS      runs per cell for the speed part (default 3)
 #   TB_TASKS     tasks for the tbench part (default 10; empty for all)
+#   TE_TRIALS    trials for the tooleval part (default 3)
 #   MEMORY       on to sample each machine's host and GPU memory during the speed and long sweeps
 #                (needs ssh from this machine to each one; default off)
 #
@@ -103,8 +105,13 @@ for part in "${PARTS[@]}"; do
       # --yes: Harbor would otherwise stop the unattended run to ask before passing host settings into a task.
       step "tbench: Terminal-Bench" bun run tbench --yes ${tasks[@]+"${tasks[@]}"} "${machines[@]}"
       ;;
+    tooleval)
+      think=()
+      [ "$THINKING" = "off" ] && think=(--no-think)
+      step "tooleval: tool-eval-bench (${TE_TRIALS:-3} trials)" bun run tooleval --trials "${TE_TRIALS:-3}" --seed 42 ${think[@]+"${think[@]}"} "${machines[@]}"
+      ;;
     *)
-      echo "Unknown part \"$part\". Parts: speed, long, quality, and when named: vision, scicode, tbench."; exit 2 ;;
+      echo "Unknown part \"$part\". Parts: speed, long, quality, and when named: vision, scicode, tbench, tooleval."; exit 2 ;;
   esac
 done
 
