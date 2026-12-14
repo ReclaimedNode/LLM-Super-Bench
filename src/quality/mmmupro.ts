@@ -13,13 +13,12 @@
 
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { mcPrompt, pickLetter } from "./mc.ts";
+import { LETTERS, mcPrompt, pickLetter } from "./mc.ts";
 import type { McRow } from "./mc.ts";
 import { parsePyStringList } from "./pylist.ts";
 import { oneRule, spread } from "./suite.ts";
 import type { Question } from "./suite.ts";
 
-const LETTERS = "ABCDEFGHIJ";
 export const MMMU_PRO_IMAGE_FIELDS = ["image_1", "image_2", "image_3", "image_4", "image_5", "image_6", "image_7"] as const;
 
 export interface MmmuProRow extends McRow {
@@ -50,7 +49,8 @@ export function mmmuProRow(raw: unknown, position: number): MmmuProRow | null {
   const r = raw as Record<string, unknown>;
   if (typeof r?.question !== "string" || typeof r.answer !== "string") return null;
   const options = Array.isArray(r.options) ? (r.options as unknown[]) : typeof r.options === "string" ? parsePyStringList(r.options) : null;
-  if (!options || options.length < 2 || options.length > 10 || !options.every((o) => typeof o === "string")) return null;
+  // "standard (10 options)" holds a few questions with more (test_Computer_Science_61 has 12), so allow up to 16.
+  if (!options || options.length < 2 || options.length > LETTERS.length || !options.every((o) => typeof o === "string")) return null;
   const answer = LETTERS.indexOf(r.answer.trim().toUpperCase());
   if (answer < 0 || answer >= options.length) return null;
   const files = new Map<number, string>();

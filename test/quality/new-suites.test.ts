@@ -56,6 +56,12 @@ describe("MMMU-Pro", () => {
   test("refuses rows with no pictures, a bad letter, or a picture path that leaves the folder", () => {
     expect(mmmuProRow({ ...raw, image_1: null, image_2: null }, 0)).toBeNull();
     expect(mmmuProRow({ ...raw, answer: "J" }, 0)).toBeNull();
+    // Published in the 10-option set with 12 options (test_Computer_Science_61).
+    const twelve = mmmuProRow({ ...raw, options: `[${Array.from({ length: 12 }, (_, i) => `'o${i}'`).join(", ")}]`, answer: "L" }, 0)!;
+    expect(twelve.answer).toBe(11);
+    const [q12] = mmmuProQuestions([twelve], null, "/d");
+    expect(q12!.prompt).toContain("L. o11");
+    expect(q12!.check("The answer is (L)").strict).toBe(true);
     expect(mmmuProRow({ ...raw, image_1: { file: "../../etc/passwd" } }, 0)).toBeNull();
     expect(mmmuProRow({ ...raw, image_1: { src: "https://still-a-link" } }, 0)).toBeNull();
   });

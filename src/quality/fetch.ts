@@ -13,6 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { IFEVAL_DIR } from "./data.ts";
@@ -195,6 +196,12 @@ export function parquetHelperCommand(hasUv: boolean, script: string, dir: string
 
 async function mmmuProFromParquet(dir: string): Promise<string> {
   await mkdir(dir, { recursive: true });
+  // A conversion that finished but was not saved (it failed the check) is used again instead of downloaded again.
+  const pending = resolve(dir, "data.jsonl.new");
+  if (existsSync(pending) && existsSync(resolve(dir, "images")) && Date.now() - statSync(pending).mtimeMs < 7 * 24 * 3600_000) {
+    console.log("MMMU-Pro: using the download already in quality/mmmu-pro/ (data.jsonl.new and images/). Delete data.jsonl.new to download again.");
+    return readFile(pending, "utf8");
+  }
   let hasUv = false;
   try {
     hasUv = (await Bun.spawn(["uv", "--version"], { stdout: "ignore", stderr: "ignore" }).exited) === 0;

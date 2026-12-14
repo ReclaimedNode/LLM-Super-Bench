@@ -9,7 +9,8 @@
 import { oneRule, spread } from "./suite.ts";
 import type { Question } from "./suite.ts";
 
-const LETTERS = "ABCDEFGHIJ";
+/** Option letters. MMLU-Pro has at most 10; a few MMMU-Pro questions have up to 12 despite the set's name. */
+export const LETTERS = "ABCDEFGHIJKLMNOP";
 
 export interface McRow {
   id: string | number;
@@ -25,7 +26,7 @@ export function mmluProRow(raw: unknown): McRow | null {
   const r = raw as Record<string, unknown>;
   if (typeof r?.question !== "string" || !Array.isArray(r.options) || !r.options.every((o) => typeof o === "string")) return null;
   const idx = typeof r.answer_index === "number" ? r.answer_index : typeof r.answer === "string" ? LETTERS.indexOf(r.answer) : -1;
-  if (!Number.isInteger(idx) || idx < 0 || idx >= r.options.length || r.options.length > 10) return null;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= r.options.length || r.options.length > 10) return null;  // MMLU-Pro: 10 at most
   return { id: typeof r.question_id === "number" ? r.question_id : String(r.question_id ?? ""), category: String(r.category ?? "unknown"), question: r.question, options: r.options as string[], answer: idx };
 }
 
