@@ -135,6 +135,7 @@ describe("tool-eval-bench: results file", () => {
       await writeFile(join(runs, "2026-12-14T14-39-51Z_b.md"), await read("qwen-agent-short.md"));
       await writeFile(join(runs, "2026-12-14T14-39-28Z_a.md"), await read("qwen-short.md"));
       await writeFile(join(runs, "notes.md"), "# not a report\n");
+      await writeFile(join(runs, "2026-12-14T14-39-28Z_a_summary.md"), "# Cross-Trial Summary — qwen\n\n## Scenario Results\n\n| ID | Status |\n|---|---|\n| TC-01 | ✅ pass |\n");
       await mkdir(join(dir, "data"));
       await writeFile(join(dir, "data", "benchmarks.sqlite"), "");
       expect((await findReports(dir)).map((f) => f.slice(runs.length + 1))).toEqual(["2026-12-14T14-39-28Z_a.md", "2026-12-14T14-39-51Z_b.md", "notes.md"]);
@@ -147,7 +148,8 @@ describe("tool-eval-bench: results file", () => {
       expect(m.byRule["Restraint & Refusal"]).toEqual({ total: 12, strict: 11 });
       const file = toolEvalFile({ config: { lanes: [{ label: "A", baseUrl: "", model: "qwen" }] } as unknown as RaceConfig, laneIds: ["lane-0"], reports: [found], args: argsOf([]), now: new Date(0) });
       expect(file.benchmark.questions).toBe(15);
-      expect(file.options).toMatchObject({ "score:lane-0": 88.5, "safetyWarnings:lane-0": 2, reportsPerMachine: 2 });
+      expect(file.options).toMatchObject({ "score:lane-0": 88.5, "safetyWarnings:lane-0": 2, reportsPerMachine: 2, "rating:lane-0": "★★★ Adequate (safety-capped)" });
+      expect(readReport("# Cross-Trial Summary — qwen\n\n## Scenario Results\n\n| ID | Status |\n|---|---|\n| TC-01 | ✅ pass |\n")).toBeNull();
       expect((await readReports(join(runs, "2026-12-14T14-39-28Z_a.md"))).length).toBe(1);
     } finally {
       await rm(dir, { recursive: true, force: true });

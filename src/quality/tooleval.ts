@@ -198,6 +198,7 @@ const statusOf = (s: string): ScenarioStatus => {
 
 /** Reads one tool-eval-bench Markdown report (`runs/YYYY/MM/<run id>.md`). Null when it is not one. */
 export function readReport(md: string): Report | null {
+  if (/^# Cross-Trial Summary/m.test(md)) return null;
   const title = md.match(/^# Tool-Call Benchmark\s*[—–-]\s*(.+)$/m);
   const scenarios = tableUnder(md, "Scenario Results").map((r): Scenario => {
     const pts = (r["Points"] ?? "").match(/(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)/);
@@ -256,7 +257,8 @@ export async function findReports(path: string): Promise<string[]> {
     for (const e of await readdir(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
       if (e.isDirectory() && depth < 4) await walk(p, depth + 1);
-      else if (e.isFile() && e.name.endsWith(".md")) found.push(p);
+      // With --trials, tool-eval-bench also writes <run id>_summary.md (a cross-trial summary): the trials are read instead.
+      else if (e.isFile() && e.name.endsWith(".md") && !e.name.endsWith("_summary.md")) found.push(p);
     }
   };
   await walk(path, 0);
@@ -347,7 +349,7 @@ export function toolEvalFile(o: { config: RaceConfig; laneIds: string[]; reports
       ...perLane("deployability", (rs) => { const v = mean(rs.flatMap((r) => (r.deployability === null ? [] : [r.deployability]))); return v === null ? null : round1(v); }),
       ...perLane("medianTurnSec", (rs) => { const v = mean(rs.flatMap((r) => (r.medianTurnSec === null ? [] : [r.medianTurnSec]))); return v === null ? null : round1(v); }),
       ...perLane("safetyWarnings", (rs) => rs.reduce((n, r) => n + r.safetyWarnings.length, 0)),
-      ...perLane("rating", (rs) => rs.map((r) => r.rating).filter((x): x is string => !!x).join(" | ") || null),
+      ...perLane("rating", (rs) => [...new Set(rs.map((r) => r.rating).filter((x): x is string => !!x))].join(" | ") || null),
       ...Object.fromEntries(o.laneIds.map((id, i) => [`reports:${id}`, o.reports[i]!.map((x) => relative(PROJECT_ROOT, x.file)).join(", ")])),
     },
     ...(o.now ? { now: o.now } : {}),
