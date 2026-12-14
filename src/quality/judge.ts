@@ -45,7 +45,8 @@ export async function askJudge(judge: JudgeConfig, prompt: string, fetchImpl?: t
   // One retry: a judge behind a router occasionally drops a request, and a lost grade is worse than a slow one.
   let last = "";
   for (let attempt = 0; attempt < 2; attempt++) {
-    const reply = await ask(lane, prompt, { maxTokens: judge.maxTokens, timeoutMs: judge.timeoutMs, fetchImpl });
+    // No temperature: HLE's own judge sends none, and some hosted models accept only their default (Claude: 1).
+    const reply = await ask(lane, prompt, { maxTokens: judge.maxTokens, timeoutMs: judge.timeoutMs, fetchImpl, temperature: null });
     if (reply.error) {
       last = reply.error;
       continue;

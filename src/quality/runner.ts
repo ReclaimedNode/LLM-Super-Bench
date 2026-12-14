@@ -28,6 +28,8 @@ export interface AskOptions {
   timeoutMs: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Sent as the request's temperature; 0 unless set. null sends none, so the server's own default applies. */
+  temperature?: number | null;
 }
 
 function readReply(body: unknown): Answer {
@@ -87,7 +89,7 @@ export async function ask(lane: LaneConfig, prompt: string, o: AskOptions, extra
         messages,
         stream: false,
         max_tokens: o.maxTokens,
-        temperature: 0,
+        ...(o.temperature === null ? {} : { temperature: o.temperature ?? 0 }),
         ...o.extraBody,
       }),
     });

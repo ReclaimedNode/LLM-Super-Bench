@@ -192,6 +192,9 @@ describe("Humanity's Last Exam", () => {
     expect(questions[0]!.system).toBe(HLE_SYSTEM_PROMPT);
     const [m] = await runQuality({ lanes: [{ laneId: "lane-0", lane }], questions, maxTokens: 50, streams: 1, timeoutMs: 1000, fetchImpl: f });
     expect(seen[0]!.body.messages[0]).toEqual({ role: "system", content: HLE_SYSTEM_PROMPT });
+    // The machine under test gets temperature 0; the judge gets none, so a model that accepts only its default works.
+    expect((seen[0]!.body as unknown as { temperature?: number }).temperature).toBe(0);
+    expect("temperature" in (seen[1]!.body as object)).toBe(false);
     expect(m!.score.promptStrict).toBe(0.5);
     expect(m!.ungraded).toBe(1);
     expect(m!.outcomes[0]!.detail).toContain("42");
