@@ -39,3 +39,7 @@ quality/scicode/data.jsonl
 quality/scicode/test_data.h5
 quality/scicode/*.txt
 quality/hle/data.jsonl
+
+# tool-eval-bench run by hand from the repo folder writes its reports and history here (bun run tooleval uses results/tool-eval/).
+/runs/
+/data/
