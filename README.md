@@ -29,6 +29,9 @@ no number appears under a name it has not earned.
 | What does a router such as LiteLLM add? | `bun run router` | [Single-purpose tests](#single-purpose-tests) |
 | Does it slow down once it is hot? | `bun run soak` | [Single-purpose tests](#single-purpose-tests) |
 
+**To test machines the same way every time**, use `bun run methodology`: numbered steps that are only ever added to, run in
+order, recorded, and compared with an earlier run. See [METHODOLOGY.md](METHODOLOGY.md).
+
 Everything is saved in `results/` and loads on the results page. `scripts/head-to-head.sh` runs a whole set
 [in one command](#a-second-set-of-machines-and-a-full-head-to-head-in-one-command).
 
@@ -978,6 +981,7 @@ Everything else has a file of its own in `results/` (also gitignored):
 | `sweep-<time>.csv` | a sweep's table. New columns are always added at the end |
 | `quality-<time>.json` | `bun run quality`, `tbench` and `tooleval` |
 | `quality-<time>.partial.jsonl` | a quality run in progress or unfinished. Removed once every question has an answer; safe to delete if you will not resume it |
+| `methodology-<time>.json` | `bun run methodology run`: what ran, on what setup, and which of the files here are its results |
 | `test-<name>-<time>.json` | `bun run agent`, `load`, `jsontest`, `router` and `soak`, with the raw measurements |
 
 ## Failure is shown, not hidden
@@ -1008,6 +1012,7 @@ src/sweep.ts        sweeps: a grid of races, medians per cell, CSV
 src/sustained.ts    the most streams each machine carried cleanly in a sweep
 src/memory.ts       each machine's memory, GPU power and heat, sampled over ssh while a sweep runs
 src/texts.ts        the kinds of text a race can ask for
+src/methodology.ts  bun run methodology; its steps are in methodology/steps.json
 src/stats.ts        how sure a score is (the maths is in public/stats.js, shared with the page)
 src/testfile.ts     the file the single-purpose tests save
 src/tests/          bun run agent, load, jsontest, router, soak

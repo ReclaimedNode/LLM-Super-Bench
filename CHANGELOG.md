@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Testing methodology** ([METHODOLOGY.md](METHODOLOGY.md), `bun run methodology`): 18 numbered steps with every setting
+  written out, run in order on one machine at a time, with the setup recorded and a `compare` that says which figures
+  repeated. Steps are only ever added at the end: a test checks the list against its whole Git history.
 - **Quality runs can be resumed.** Every answer is saved as it arrives; `bun run quality --resume` finishes a stopped
   run and asks again only what got no reply. The results file is now named for when the run started.
 - **How sure a score is.** Quality tables show a 95% range and say whether two machines really differ, question by
