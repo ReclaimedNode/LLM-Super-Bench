@@ -3,8 +3,9 @@
  * them stream. A lane that fails does not stop the others.
  */
 
-import { extraBodyFor } from "./settings.ts";
+import { extraBodyFor, fixedLengthBody } from "./settings.ts";
 import type { MachineSetup } from "./details.ts";
+import type { TextKind } from "./texts.ts";
 import { appendRecords, toRecord } from "./log.ts";
 import type { Fetcher, LaneState } from "./lane.ts";
 import { STOPPED_MESSAGE, newLaneState, runLane } from "./lane.ts";
@@ -66,6 +67,10 @@ export interface RunRaceOptions {
   laneSlots?: Record<string, number | null>;
   /** How each machine said it was set up, by lane id. Saved with the run in the log. */
   laneSetups?: Record<string, MachineSetup>;
+  /** What kind of text to ask for. Absent means prose. */
+  text?: TextKind;
+  /** Ask every server to write to the reply limit even when the model would stop sooner, so every reply is as long. */
+  fixedLength?: boolean;
   /** Aborting this stops the race: every request is cut off and each lane is marked stopped. */
   signal?: AbortSignal;
 }
@@ -144,9 +149,10 @@ interface RunStreamsOptions {
   prompts: string[];
   states: LaneState[];
   maxTokens: number;
-  thinking?: "auto" | "low" | "off";
+  thinking?: "auto" | "low" | "high" | "off";
   /** The engine's name, so the thinking switch is sent in the form that engine reads. */
   engine?: string | null;
+  fixedLength?: boolean;
   temperature: number;
   topP?: number;
   topK?: number;
@@ -180,7 +186,9 @@ async function runStreams(o: RunStreamsOptions): Promise<LaneResult> {
     fetchImpl: o.fetchImpl,
     now: o.now,
     // Per-machine request fields from the config, plus the page's thinking switch.
-    extraBody: extraBodyFor(lane, o.thinking, o.engine ?? lane.engine),
+    extraBody: o.fixedLength
+      ? { ...extraBodyFor(lane, o.thinking, o.engine ?? lane.engine), ...fixedLengthBody(o.engine ?? lane.engine) }
+      : extraBodyFor(lane, o.thinking, o.engine ?? lane.engine),
     signal: o.signal,
   };
 
@@ -255,6 +263,7 @@ export async function runRace(opts: RunRaceOptions): Promise<RaceOutcome> {
       sourceText: opts.sourceText,
       charsPerToken: config.charsPerToken,
       runId: streamRunId(runId, k, concurrency),
+      text: opts.text,
     }),
   );
   const prompt = prompts[0]!;
@@ -378,6 +387,7 @@ export async function runRace(opts: RunRaceOptions): Promise<RaceOutcome> {
           maxTokens: config.maxTokens,
           thinking: config.thinking,
           engine: opts.laneSetups?.[laneId]?.engine ?? lane.engine ?? null,
+          fixedLength: opts.fixedLength,
           temperature: config.temperature,
           topP: config.topP,
           topK: config.topK,
@@ -417,7 +427,7 @@ export async function runRace(opts: RunRaceOptions): Promise<RaceOutcome> {
 
   if (opts.logPath !== null) {
     const records = ordered.map((result) =>
-      toRecord({ result, runId, preset, promptChars: prompt.chars }),
+      toRecord({ result, runId, preset, promptChars: prompt.chars, text: opts.text, fixedLength: opts.fixedLength }),
     );
     await appendRecords(records, opts.logPath);
   }

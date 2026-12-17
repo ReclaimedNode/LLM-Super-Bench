@@ -147,9 +147,9 @@ export function validateConfig(raw: unknown): RaceConfig {
     return v;
   };
 
-  const thinkingOf = (v: unknown): "auto" | "low" | "off" => {
-    if (v !== "auto" && v !== "low" && v !== "off") fail('`thinking` must be "auto", "low" or "off"');
-    return v as "auto" | "low" | "off";
+  const thinkingOf = (v: unknown): "auto" | "low" | "high" | "off" => {
+    if (v !== "auto" && v !== "low" && v !== "high" && v !== "off") fail('`thinking` must be "auto", "low", "high" or "off"');
+    return v as "auto" | "low" | "high" | "off";
   };
 
   const temperature = obj.temperature === undefined ? DEFAULTS.temperature : num("temperature", 0);

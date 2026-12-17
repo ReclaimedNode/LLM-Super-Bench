@@ -18,6 +18,8 @@ import { samplingOf } from "./settings.ts";
 import { sustainedStreams } from "./sustained.ts";
 import type { SustainedRow } from "./sustained.ts";
 import type { RunRaceOptions } from "./race.ts";
+import { TEXT_KINDS, isTextKind } from "./texts.ts";
+import type { TextKind } from "./texts.ts";
 import { laneSpeed, laneThroughput, median, promptSpeed } from "./timing.ts";
 import type { LaneResult, PresetId, RaceEvent } from "./types.ts";
 
@@ -34,8 +36,12 @@ export interface SweepRequest {
   repeats: number;
   /** One short race first, not in the table, so the first measured run is not the one that wakes the model up. */
   warmup: boolean;
-  /** Sample each machine's memory while the races run (memory.ts). Absent means no. */
+  /** Sample each machine's memory, power and temperature while the races run (memory.ts). Absent means no. */
   memory?: boolean;
+  /** The kinds of text to ask for, each over the whole grid. Absent means prose alone. */
+  texts?: TextKind[];
+  /** Ask every server to write to the reply limit, so every speed comes from replies of the same length. */
+  fixedLength?: boolean;
 }
 
 export type SweepRequestResult = { ok: true; request: SweepRequest } | { ok: false; error: string };
@@ -100,15 +106,31 @@ export function parseSweepRequest(
     memory = b.memory;
   }
 
-  const runs = presets.length * concurrencies.length * repeats;
+  let fixedLength = false;
+  if (b.fixedLength !== undefined) {
+    if (typeof b.fixedLength !== "boolean") return { ok: false, error: "Fixed length must be true or false." };
+    fixedLength = b.fixedLength;
+  }
+
+  let texts: TextKind[] = ["prose"];
+  if (b.texts !== undefined) {
+    const t = wholeList(b.texts, "kind of text");
+    if (!t.ok) return t;
+    const bad = t.list.find((x) => !isTextKind(x));
+    if (bad !== undefined) return { ok: false, error: `Unknown kind of text: ${JSON.stringify(bad)}. Choose from ${TEXT_KINDS.join(", ")}.` };
+    texts = TEXT_KINDS.filter((k) => (t.list as TextKind[]).includes(k));
+  }
+  const proseOnly = texts.length === 1 && texts[0] === "prose";
+
+  const runs = presets.length * concurrencies.length * repeats * texts.length;
   if (runs > MAX_SWEEP_RUNS) {
     return {
       ok: false,
-      error: `That is ${runs} races (${presets.length} sizes x ${concurrencies.length} stream counts x ${repeats} repeats). A sweep is limited to ${MAX_SWEEP_RUNS}.`,
+      error: `That is ${runs} races (${presets.length} sizes x ${concurrencies.length} stream counts x ${repeats} repeats${texts.length > 1 ? ` x ${texts.length} kinds of text` : ""}). A sweep is limited to ${MAX_SWEEP_RUNS}.`,
     };
   }
 
-  return { ok: true, request: { laneIds, presets, concurrencies, repeats, warmup, ...(memory ? { memory } : {}) } };
+  return { ok: true, request: { laneIds, presets, concurrencies, repeats, warmup, ...(memory ? { memory } : {}), ...(proseOnly ? {} : { texts }), ...(fixedLength ? { fixedLength } : {}) } };
 }
 
 /** The middle of a cell's runs, with the lowest and highest, so the spread is never hidden. */
@@ -127,6 +149,8 @@ export function spread(values: (number | null)[]): Spread | null {
 
 export interface SweepRow {
   preset: PresetId;
+  /** The kind of text asked for. Absent means prose. */
+  text?: TextKind;
   /** Streams per machine. */
   concurrency: number;
   laneId: string;
@@ -147,6 +171,10 @@ export interface SweepRow {
   promptSpeed: Spread | null;
   totalSec: Spread | null;
   promptTokens: number | null;
+  /** Tokens one reply ran to (the median stream's, when there were several). Null when the server does not count. A speed from a short reply is a rough one. */
+  replyTokens?: Spread | null;
+  /** Only with fixed length: finished runs where a reply still ended before the limit, so the server did not do as asked. */
+  endedEarly?: number;
   /** Streams that failed, added up over the runs that finished. A run that failed outright is in `finished`, not here. */
   failedStreams: number;
   /** Requests the machine runs at once, when that was known. Streams past it waited in its queue. */
@@ -164,6 +192,7 @@ export function summarizeCell(
   concurrency: number,
   runs: LaneResult[][],
   memory: Record<string, MemoryPeak | null>[] = [],
+  kind: { text?: TextKind; fixedTokens?: number } = {},
 ): SweepRow[] {
   const laneIds = [...new Set(runs.flatMap((run) => run.map((r) => r.laneId)))];
   return laneIds.map((laneId) => {
@@ -171,8 +200,10 @@ export function summarizeCell(
     const ok = mine.filter((r) => !r.error && !r.blocked && r.totalSec !== null);
     const speedUnit = ok.length > 0 && ok.every((r) => r.tokens !== null) ? "tokens/sec" : "chunks/sec";
     const peak = mergePeaks(memory.map((m) => m[laneId]));
+    const replies = (r: LaneResult) => (r.streams && r.streams.length > 1 ? r.streams.map((s) => s.tokens) : [r.tokens]);
     return {
       preset,
+      ...(kind.text && kind.text !== "prose" ? { text: kind.text } : {}),
       concurrency,
       laneId,
       label: mine[0]!.label,
@@ -186,6 +217,11 @@ export function summarizeCell(
       promptSpeed: spread(ok.map((r) => promptSpeed(r))),
       totalSec: spread(ok.map((r) => r.totalSec)),
       promptTokens: ok.find((r) => r.promptTokens !== null)?.promptTokens ?? null,
+      replyTokens: spread(ok.map((r) => median(replies(r).filter((t): t is number => t !== null)))),
+      // Without a token count nothing can be said, and nothing is.
+      ...(kind.fixedTokens !== undefined && ok.some((r) => r.tokens !== null)
+        ? { endedEarly: ok.filter((r) => replies(r).some((t) => t !== null && t < kind.fixedTokens!)).length }
+        : {}),
       failedStreams: ok.reduce((sum, r) => sum + (r.failedStreams ?? 0), 0),
       slots: mine.find((r) => r.slots !== undefined)?.slots ?? null,
       // Every run counts here, a failed one most of all: it is the one whose memory is worth seeing.
@@ -239,6 +275,16 @@ const CSV_COLUMNS = [
   "temperature",
   "top_p",
   "top_k",
+  "text_type",
+  "reply_tokens_median",
+  "reply_tokens_min",
+  "reply_tokens_max",
+  "fixed_length",
+  "ended_early_runs",
+  "gpu_watts_avg",
+  "gpu_watts_peak",
+  "gpu_temp_peak_c",
+  "thermal_slowdown_samples",
 ];
 
 function csvCell(value: string | number | null): string {
@@ -251,7 +297,7 @@ function csvCell(value: string | number | null): string {
 export function sweepCsv(
   rows: SweepRow[],
   setups: Record<string, MachineSetup> = {},
-  settings: { maxTokens?: number; thinking?: string; temperature?: number; topP?: number; topK?: number } = {},
+  settings: { maxTokens?: number; thinking?: string; temperature?: number; topP?: number; topK?: number; fixedLength?: boolean } = {},
 ): string {
   const trio = (s: Spread | null) => [s?.median ?? null, s?.min ?? null, s?.max ?? null];
   const lines = rows.map((r) =>
@@ -288,6 +334,14 @@ export function sweepCsv(
       settings.temperature ?? null,
       settings.topP ?? null,
       settings.topK ?? null,
+      r.text ?? "prose",
+      ...trio(r.replyTokens ?? null),
+      settings.fixedLength ? "yes" : "no",
+      r.endedEarly ?? null,
+      r.memory?.gpuWattsAvg ?? null,
+      r.memory?.gpuWattsPeak ?? null,
+      r.memory?.gpuTempPeakC ?? null,
+      r.memory?.slowedSamples ?? null,
     ]
       .map(csvCell)
       .join(","),
@@ -301,6 +355,8 @@ export interface SweepProgress {
   index: number;
   total: number;
   preset: PresetId;
+  /** Absent means prose. */
+  text?: TextKind;
   concurrency: number;
   repeat: number;
   repeats: number;
@@ -338,7 +394,7 @@ export interface SweepMemoryWatch {
   peaksSince(mark: number): Record<string, MemoryPeak | null>;
 }
 
-export interface RunSweepOptions extends Omit<RunRaceOptions, "preset" | "concurrency" | "emit" | "runId"> {
+export interface RunSweepOptions extends Omit<RunRaceOptions, "preset" | "concurrency" | "emit" | "runId" | "text" | "fixedLength"> {
   request: SweepRequest;
   /** Gets the sweep's own events and, unchanged, every event of every race in it. */
   emit: (event: RaceEvent | SweepEvent) => void;
@@ -355,7 +411,9 @@ export interface RunSweepOptions extends Omit<RunRaceOptions, "preset" | "concur
 
 export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
   const { request, emit, pauseMs = DEFAULT_PAUSE_MS, shouldStop, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = opts;
-  const total = request.presets.length * request.concurrencies.length * request.repeats;
+  const texts = request.texts ?? ["prose"];
+  const fixed = request.fixedLength ? { fixedTokens: opts.config.maxTokens } : {};
+  const total = texts.length * request.presets.length * request.concurrencies.length * request.repeats;
   const rows: SweepRow[] = [];
   let index = 0;
   let complete = true;
@@ -377,7 +435,7 @@ export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
     if (pauseMs > 0) await sleep(pauseMs);
   }
 
-  outer: for (const preset of request.presets) {
+  outer: for (const text of texts) for (const preset of request.presets) {
     for (const concurrency of request.concurrencies) {
       const runs: LaneResult[][] = [];
       const peaks: Record<string, MemoryPeak | null>[] = [];
@@ -388,7 +446,7 @@ export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
         }
         if (index > 0 && pauseMs > 0) await sleep(pauseMs);
         index++;
-        emit({ type: "sweep-progress", index, total, preset, concurrency, repeat, repeats: request.repeats } satisfies SweepProgress);
+        emit({ type: "sweep-progress", index, total, preset, ...(text !== "prose" ? { text } : {}), concurrency, repeat, repeats: request.repeats } satisfies SweepProgress);
         const { request: _r, emit: _e, pauseMs: _p, shouldStop: _s, sleep: _sl, memory: _m, ...raceOptions } = opts;
         const mark = opts.memory?.mark();
         const outcome = await runRace({
@@ -396,6 +454,8 @@ export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
           laneIds: request.laneIds,
           preset,
           concurrency,
+          text,
+          fixedLength: request.fixedLength,
           emit,
         });
         // A race cut off by STOP is half a measurement. It stays in the run log,
@@ -409,7 +469,7 @@ export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
         if (opts.memory && mark !== undefined) peaks.push(opts.memory.peaksSince(mark));
       }
       // A cell stopped part way still reports the runs it did get to.
-      if (runs.length > 0) rows.push(...summarizeCell(preset, concurrency, runs, peaks));
+      if (runs.length > 0) rows.push(...summarizeCell(preset, concurrency, runs, peaks, { text, ...fixed }));
       if (!complete) break outer;
     }
   }
@@ -418,7 +478,7 @@ export async function runSweep(opts: RunSweepOptions): Promise<SweepDone> {
     type: "sweep-done",
     rows,
     sustained: sustainedStreams(rows),
-    csv: sweepCsv(rows, opts.laneSetups, { maxTokens: opts.config.maxTokens, thinking: opts.config.thinking ?? "auto", ...samplingOf(opts.config) }),
+    csv: sweepCsv(rows, opts.laneSetups, { maxTokens: opts.config.maxTokens, thinking: opts.config.thinking ?? "auto", ...samplingOf(opts.config), fixedLength: request.fixedLength }),
     complete,
     ...(stoppedByUser ? { stopped: true } : {}),
   };

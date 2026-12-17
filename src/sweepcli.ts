@@ -9,8 +9,13 @@
  *   bun run sweep --temperature 0.7 --top-p 0.95 --top-k 20
  *   bun run sweep --streams 1,2,4,8 --memory
  *
- * --memory samples each machine's host and GPU memory over ssh while the races run (see memory.ts),
- * and adds the peaks to the table, the CSV and the run file.
+ *   bun run sweep --text prose,code,json,rewrite --fixed-length
+ *
+ * --memory samples each machine's memory, GPU power and temperature over ssh while the races run (see
+ * memory.ts), and adds the peaks to the table, the CSV and the run file.
+ *
+ * --text runs the whole grid once for each kind of text (see texts.ts). --fixed-length asks every server to
+ * write to the reply limit, so no speed comes from a reply that happened to be short.
  *
  * --temperature, --top-p and --top-k apply to this sweep only and are saved with its results; they do
  * not change race.config.json. --top-p none / --top-k none leave that setting to each server.
@@ -29,6 +34,8 @@ import { buildRunFile } from "./runfile.ts";
 import { saveRun } from "./runstore.ts";
 import { parseSettings, samplingLabel, samplingOf, samplingWarning } from "./settings.ts";
 import { parseSweepRequest, runSweep } from "./sweep.ts";
+import type { SweepRow } from "./sweep.ts";
+import { sizeAndKind } from "./texts.ts";
 import { toolInfo } from "./toolinfo.ts";
 import type { RaceConfig } from "./types.ts";
 
@@ -39,9 +46,11 @@ export interface SweepArgs {
   warmup: boolean;
   /** Sample each machine's memory while the races run. */
   memory: boolean;
+  texts: string[];
+  fixedLength: boolean;
   machines: string[] | null;
   maxTokens?: number;
-  thinking?: "auto" | "low" | "off";
+  thinking?: "auto" | "low" | "high" | "off";
   temperature?: number;
   /** null: leave it to each server, even if the config sets one. */
   topP?: number | null;
@@ -55,7 +64,7 @@ const list = (v: string) => v.split(",").map((s) => s.trim()).filter((s) => s !=
 
 /** Turns the command line into a sweep. Pure, so it can be tested. */
 export function parseSweepArgs(argv: string[]): { ok: true; args: SweepArgs } | { ok: false; error: string } {
-  const args: SweepArgs = { presets: ["short", "4k"], concurrencies: [1], repeats: 1, warmup: true, memory: false, machines: null };
+  const args: SweepArgs = { presets: ["short", "4k"], concurrencies: [1], repeats: 1, warmup: true, memory: false, texts: ["prose"], fixedLength: false, machines: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const next = () => argv[++i];
@@ -66,12 +75,14 @@ export function parseSweepArgs(argv: string[]): { ok: true; args: SweepArgs } | 
       case "--machines": args.machines = list(next() ?? ""); break;
       case "--no-warmup": args.warmup = false; break;
       case "--memory": args.memory = true; break;
+      case "--text": args.texts = list(next() ?? ""); break;
+      case "--fixed-length": args.fixedLength = true; break;
       case "--max-tokens": args.maxTokens = Number(next()); break;
       case "--thinking": args.thinking = next() as SweepArgs["thinking"]; break;
       case "--temperature": args.temperature = Number(next()); break;
       case "--top-p": args.topP = sampled(next()); break;
       case "--top-k": args.topK = sampled(next()); break;
-      default: return { ok: false, error: `Unknown option ${a}. Options: --sizes, --streams, --repeats, --machines, --no-warmup, --memory, --max-tokens, --thinking, --temperature, --top-p, --top-k.` };
+      default: return { ok: false, error: `Unknown option ${a}. Options: --sizes, --streams, --repeats, --machines, --no-warmup, --memory, --text, --fixed-length, --max-tokens, --thinking, --temperature, --top-p, --top-k.` };
     }
   }
   const badSize = args.presets.find((p) => !(PRESET_IDS as string[]).includes(p));
@@ -115,6 +126,16 @@ export function laneIdsFor(config: Pick<RaceConfig, "lanes">, names: string[] | 
   return { ok: true, ids: all.filter((l) => names.some((n) => n.toLowerCase() === l.label.toLowerCase())).map((l) => l.id) };
 }
 
+/** What the table's speeds were measured on, where that needs saying: replies cut short, or a server that ignored --fixed-length. */
+export function replyLengthNotes(rows: SweepRow[], maxTokens: number): string[] {
+  const out: string[] = [];
+  const at = (r: SweepRow) => `${r.label}, ${sizeAndKind(r.preset, r.text)}, ${r.concurrency} stream(s)`;
+  for (const r of rows) if (r.endedEarly) out.push(`${at(r)}: replies ended before ${maxTokens} tokens in ${r.endedEarly} of ${r.finished} run(s), so this server did not keep to the fixed length.`);
+  const short = rows.filter((r) => r.endedEarly === undefined && r.replyTokens && r.replyTokens.min < 100);
+  if (short.length > 0) out.push(`Some speeds come from replies under 100 tokens (${short.length} row(s), the shortest ${Math.round(Math.min(...short.map((r) => r.replyTokens!.min)))}). Use --fixed-length for steadier ones.`);
+  return out;
+}
+
 async function main(): Promise<number> {
   const parsed = parseSweepArgs(process.argv.slice(2));
   if (!parsed.ok) {
@@ -135,7 +156,7 @@ async function main(): Promise<number> {
     return 2;
   }
   const request = parseSweepRequest(
-    { lanes: picked.ids, presets: args.presets, concurrencies: args.concurrencies, repeats: args.repeats, warmup: args.warmup, memory: args.memory },
+    { lanes: picked.ids, presets: args.presets, concurrencies: args.concurrencies, repeats: args.repeats, warmup: args.warmup, memory: args.memory, texts: args.texts, fixedLength: args.fixedLength },
     { laneIds: config.lanes.map((_, i) => `lane-${i}`), maxConcurrency: config.maxConcurrency ?? 16 },
   );
   if (!request.ok) {
@@ -146,7 +167,7 @@ async function main(): Promise<number> {
   try {
     sourceText = await loadPromptSource(config);
   } catch (err) {
-    if (request.request.presets.some((p) => p !== "short")) {
+    if (request.request.presets.some((p) => p !== "short") || request.request.texts?.includes("rewrite")) {
       console.error(err instanceof Error ? err.message : String(err));
       return 2;
     }
@@ -170,7 +191,7 @@ async function main(): Promise<number> {
     emit: (event) => {
       if (event.type === "sweep-memory") (event.ok ? console.log : console.error)(event.message);
       if (event.type === "sweep-warmup") console.log("Warm-up race (not counted)...");
-      if (event.type === "sweep-progress") console.log(`[${event.index}/${event.total}] ${event.preset}, ${event.concurrency} stream(s), run ${event.repeat}/${event.repeats}`);
+      if (event.type === "sweep-progress") console.log(`[${event.index}/${event.total}] ${sizeAndKind(event.preset, event.text)}, ${event.concurrency} stream(s), run ${event.repeat}/${event.repeats}`);
       if (event.type !== "sweep-done") return;
       finishedOk = event.complete;
       saving = (async () => {
@@ -188,15 +209,17 @@ async function main(): Promise<number> {
             sampling: samplingOf(raceConfig),
             tool,
             complete: event.complete,
+            fixedLength: request.request.fixedLength,
           }),
         );
         console.log(`\n${event.complete ? "Sweep finished." : "Sweep ended early; the table covers the races that finished."}`);
         if (event.rows.some((r) => r.memory)) {
-          console.log("\nPeak memory while each cell ran:");
+          console.log("\nPeak memory, and power and heat where the machine says, while each cell ran:");
           for (const r of event.rows) {
-            if (r.memory) console.log(`  ${r.preset}, ${r.concurrency} stream(s), ${r.label}: ${peakText(r.memory)}`);
+            if (r.memory) console.log(`  ${sizeAndKind(r.preset, r.text)}, ${r.concurrency} stream(s), ${r.label}: ${peakText(r.memory)}`);
           }
         }
+        for (const line of replyLengthNotes(event.rows, raceConfig.maxTokens)) console.log(line);
         if (event.sustained.length > 0) {
           console.log("\nSustained streams:");
           for (const s of event.sustained) console.log(`  ${s.sentence}`);

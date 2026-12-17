@@ -395,9 +395,9 @@ Mac Studio sustained 16 streams at 16k, the most this sweep asked for, so its li
 - It is shown under the sweep table, printed by `bun run sweep`, saved in the run file, and listed on the results page
   under SUSTAINED STREAMS.
 
-### Memory during a sweep
+### Memory, power and heat during a sweep
 
-Turn on **MEMORY** in the sweep panel (or `bun run sweep --memory`) and each machine's memory is sampled once a second
+Turn on **MEMORY + POWER** in the sweep panel (or `bun run sweep --memory`) and each machine's memory is sampled once a second
 while the races run. Each row then carries the **peak** over its runs: host memory used and total, GPU memory used and
 total (every card together), and swap. They appear in a PEAK MEMORY column, in the CSV (`host_mem_peak_gb`,
 `host_mem_total_gb`, `gpu_mem_peak_gb`, `gpu_mem_total_gb`, `swap_peak_gb`, `memory_samples`), in the run file, and as
@@ -411,6 +411,12 @@ and runs a small read-only loop there. Nothing is installed and nothing is writt
 |---|---|---|
 | Linux | `/proc/meminfo`: MemTotal minus MemAvailable | `nvidia-smi`, summed over the cards. Blank without it |
 | macOS | `vm_stat`: active + wired + compressor pages | Blank: on Apple silicon GPU memory is host memory |
+
+The same samples carry what the GPUs drew (watts, every card together), the hottest card, and on NVIDIA whether the
+driver was holding a clock down for heat. On Linux that comes from `nvidia-smi`. On a Mac it comes from
+[macmon](https://github.com/vladkens/macmon) when it is installed (`~/.local/bin`, `/opt/homebrew/bin` or
+`/usr/local/bin`), because macOS's own tool needs a password. A card or a Mac that does not say is left blank. GPU watts
+are not the whole machine's, so SPEED PER WATT still uses the figure you enter.
 
 What it needs, and what happens without it:
 
@@ -429,6 +435,34 @@ What the numbers are not:
 - On macOS, "used" is the usual active + wired + compressor reading, which is close to Activity Monitor's Memory Used
   but not identical to it.
 - The warm-up race is not sampled, and an ordinary race outside a sweep is not either.
+
+### Kinds of text, and speculative decoding
+
+Servers that guess tokens ahead (MTP, a draft model, n-gram lookup) write predictable text much faster than prose, so a
+speed measured on one kind says little about another, and a draft length tuned on one may be wrong for the next. KIND OF
+TEXT in the sweep panel, or `--text`, runs the whole grid once for each kind you pick:
+
+| Kind | What is asked for |
+|---|---|
+| `prose` | A summary of the prompt text. The ordinary race, unchanged |
+| `code` | Unit tests for TypeScript functions |
+| `json` | Order records turned into a JSON array |
+| `rewrite` | The prompt text copied out with one small change: the easiest to guess ahead |
+
+```bash
+bun run sweep --sizes 4k --text prose,code,json,rewrite --fixed-length --repeats 3
+```
+
+The code and the orders are made up from a fixed seed, so they are the same on every machine and never repeat to fill a
+long prompt. The results page adds BY KIND OF TEXT. To choose a draft length, restart the server with each setting and
+compare the files.
+
+### Fixed length
+
+A model can stop long before the reply limit, and a speed from 40 tokens is a rough one. FIXED LENGTH (`--fixed-length`)
+asks every server to write to the limit (`ignore_eos`, read by vLLM, SGLang and llama.cpp; `ban_eos_token` for
+KoboldCpp). Other servers ignore it, so the sweep checks: RUNS says how many replies still fell short, and the CSV has
+`reply_tokens_*` and `ended_early_runs`. The text past the natural end is padding, so never judge quality from it.
 
 ## A second set of machines, and a full head to head in one command
 
@@ -459,10 +493,12 @@ RACE_CONFIG=race.config.dsv41.json ./scripts/head-to-head.sh speed        # or a
 | `scicode` (only when named) | SciCode, all 65 problems; needs Docker and `test_data.h5` | 288 steps |
 | `tbench` (only when named) | Terminal-Bench through Harbor, `TB_TASKS` tasks (10); needs Harbor and Docker | hours per machine |
 | `tooleval` (only when named) | tool-eval-bench, the full scenario set `TE_TRIALS` times (3); needs tool-eval-bench | minutes per machine |
+| `text` (only when named) | 4K prompts of every kind of text at 1 and 4 streams, fixed length | 24 races |
+| `agent`, `load`, `json`, `soak` (only when named) | The [single-purpose tests](#single-purpose-tests) with their defaults (`LOAD_RATES`, `SOAK_MINUTES` change them) | minutes; the soak 30 minutes |
 
 Thinking is off by default (`THINKING=off`), so every machine does the same work and PROMPT TOK/S is filled in.
 `MAX_TOKENS` (512), `Q_TOKENS` (2048), `REPEATS` (3) and `MACHINES` change the rest. `MEMORY=on` samples each machine's
-memory during the speed and long sweeps (see [Memory during a sweep](#memory-during-a-sweep)). HLE is never run from the
+memory during the speed and long sweeps (see [Memory, power and heat](#memory-power-and-heat-during-a-sweep)). HLE is never run from the
 script, because it needs a judge. Everything lands in `results/`
 and on the results page under SAVED ON THIS SERVER. A part that fails is named at the end and the others still run.
 
@@ -520,6 +556,7 @@ The original repo's charts were made differently: a small Python script (`script
 ### More ways to use the charts
 
 - **Report.** On the results page, **DOWNLOAD REPORT (.html)** saves one file with every chart and the setup table in it. It has no scripts and fetches nothing, so you can attach it, host it, or paste its charts into a post.
+- **Answer quality and the single-purpose tests** load here too, with their charts, findings and tables. Quality files of the same test are drawn together, so add two to compare them question by question.
 - **Saved runs.** Everything that finishes is saved in `results/`. The results page lists them under **SAVED ON THIS SERVER**, so you can compare today's run with last week's without finding the file.
 - **Tool version.** Each run file records the version and commit of the tool that made it. If you load files from different versions, the page warns that timing rules may differ.
 - **Speed per watt.** Measure what a machine draws under load with a wall meter or smart plug, then enter it under **MANAGE MACHINES** (or `"watts": 320` on the machine in `race.config.json`). The charts then add a tokens-per-second-per-watt chart. The watts are your number, and the tool does not measure power. The chart needs real token counts, not streamed chunks.
@@ -532,7 +569,7 @@ bun run sweep --machines "Mac Studio,CMP 170HX" --thinking low --max-tokens 1024
 bun run probe http://192.168.1.50:8000                              # what a machine's status addresses say
 ```
 
-`bun run sweep` writes the CSV and the shareable run file to `results/`, then you open the page (or the results page) to see the charts. Options: `--sizes`, `--streams`, `--repeats`, `--machines` (by name), `--no-warmup`, `--memory`, `--thinking auto|low|off`, `--max-tokens`, and `--temperature` / `--top-p` / `--top-k` for that sweep only (see Sampling). It exits 0 when the sweep finished, so it fits a scheduled job.
+`bun run sweep` writes the CSV and the shareable run file to `results/`, then you open the page (or the results page) to see the charts. Options: `--sizes`, `--streams`, `--repeats`, `--machines` (by name), `--no-warmup`, `--memory`, `--text`, `--fixed-length`, `--thinking auto|low|high|off`, `--max-tokens`, and `--temperature` / `--top-p` / `--top-k` for that sweep only (see Sampling). It exits 0 when the sweep finished, so it fits a scheduled job.
 
 `bun run probe` is read-only (it only sends GET requests). Use it when MACHINE DETAILS says "not reported": the output masks addresses and home folders and is safe to paste into an issue.
 
@@ -570,6 +607,15 @@ fetched on its own). The token is only sent to
 Hugging Face's row service and is never saved or printed. To keep it out of your command history, `export HF_TOKEN=...`
 in your shell profile instead.
 
+- **Stopping loses nothing.** Each answer is written to `results/quality-<start time>.partial.jsonl` as it arrives. After
+  Ctrl-C, a crash or a lost machine, `bun run quality --resume` finishes the newest unfinished run with the settings it
+  was started with. Questions that got no reply are asked again. If the questions, model or settings changed since, it refuses.
+- **95% RANGE** is where the score would probably land with other questions of the same kind: 80% of 200 questions is
+  about 74 to 85%. With two or more machines it also says whether they really differ, counting only the questions they
+  disagree on (McNemar's exact test), which sees a real gap that two overlapping ranges hide.
+- **What the answers cost**: tokens and seconds per right answer, wrong answers and thinking included. `--thinking
+  off,low,high` runs each setting in turn and puts them side by side, so you can see what the extra thinking bought.
+  Seconds depend on `--streams`.
 - Every machine gets the same questions, temperature 0, the same reply limit and the same thinking switch as a race.
 - **Strict** counts the answer as the test defines it ("The answer is (B)", `\boxed{}`, every rule followed). **Loose** forgives the
   format (a bare "Answer: B", the last number in the reply, "Sure, here it is:" in front). The headline is strict.
@@ -689,12 +735,47 @@ score RIGHT (JUDGED), and NOT GRADED counts questions the judge did not answer (
 leaves out the questions with a picture. Artificial Analysis's HLE-Diamond subset is not published, so this runs the
 published set. Say which judge you used whenever you publish an HLE score.
 
+## Single-purpose tests
+
+Each answers one question a race cannot. All of them take `--machines` and `--thinking`, print a table and plain
+sentences, save `results/test-<name>-<time>.json`, and load on the results page. Ctrl-C keeps what was measured.
+
+| Command | Question |
+|---|---|
+| `bun run agent` | How long does an agent wait on each turn of a growing conversation, and what is the prompt cache worth? |
+| `bun run load` | With requests arriving at random, how long are the slowest 5% of waits, and when does it fall behind? |
+| `bun run jsontest` | Can a program read its JSON, are the values right, and what does enforcing a schema cost? |
+| `bun run router` | What does a router such as LiteLLM add to the same model? |
+| `bun run soak` | Does it keep its speed after half an hour of steady work? |
+
+```bash
+bun run agent --turns 10 --start-tokens 8000 --step-tokens 1500 --repeats 3     # --agents 3 for several at once
+bun run load --rates 0.25,0.5,1,2 --requests 40 --sizes short,4k --target 5     # target: seconds to the first word
+bun run jsontest --tasks 30 --thinking off
+bun run router --direct "CMP 170HX" --router "LiteLLM" --router-model qwen      # both are machines in race.config.json
+bun run soak --minutes 30 --streams 4 --size 4k                                 # --no-power: no ssh, speed only
+```
+
+- **agent** lets the cache work, which every race prevents. It sends each turn with the whole conversation before it,
+  then the same turns again with a new first line, so nothing is cached. Turn 1 is cold both ways, so the totals start
+  at turn 2. When the two passes match, prefix caching is off or too small, and it says so.
+- **load** sends each request at its time whether or not the earlier ones are done, with the same random arrivals (from
+  `--seed`) for every machine. The limit it names is the last rate before the first miss.
+- **jsontest** asks each task twice: with the schema only in the prompt, then with `response_format` enforcing it. It
+  first asks for plain words under a schema, which finds servers that accept the setting and ignore it. A reply in a
+  code fence counts as unreadable, because a program would fail on it.
+- **router** sends each pair one after the other, taking turns at going first, and compares within the pair. Both names
+  must lead to the same model on the same machine; it cannot check that. When the effect is lost in the ordinary
+  variation it says so instead of giving a number.
+- **soak** compares the first five minutes with the last five, leaving out the very first. Power, temperature and clock
+  come over ssh as in a sweep. GPU joules per token are the cards' alone.
+
 ## Thinking models
 
 **REPLY LENGTH** and **THINKING** at the top of the page set these for every machine, so nothing
 here needs the config file. REPLY LENGTH is how many tokens each machine may write. THINKING **OFF**
 asks every machine not to think (`chat_template_kwargs: {enable_thinking: false}`); **LOW** asks for the least reasoning the model offers (`reasoning_effort: low`, which
-GLM-style templates read); **AUTO** leaves the model as it is. Both are saved to `race.config.json` and need the password. If a machine spends
+GLM-style templates read); **HIGH** asks for the most (`reasoning_effort: high`); **AUTO** leaves the model as it is. Both are saved to `race.config.json` and need the password. If a machine spends
 its whole reply thinking and never answers, the page says so after the race. Each machine row under
 MANAGE MACHINES also has **Streams at once**, for servers such as vLLM that cannot report it (leave it
 empty for llama-server, which can).
@@ -887,7 +968,11 @@ src/init.ts         `bun run init`: writes race.config.json from the machines' o
 src/details.ts      what each machine reports about itself, and where they differ
 src/sweep.ts        sweeps: a grid of races, medians per cell, CSV
 src/sustained.ts    the most streams each machine carried cleanly in a sweep
-src/memory.ts       each machine's host and GPU memory, sampled over ssh while a sweep runs
+src/memory.ts       each machine's memory, GPU power and heat, sampled over ssh while a sweep runs
+src/texts.ts        the kinds of text a race can ask for
+src/stats.ts        how sure a score is (the maths is in public/stats.js, shared with the page)
+src/testfile.ts     the file the single-purpose tests save
+src/tests/          bun run agent, load, jsontest, router, soak
 src/auth.ts         the optional page password
 src/streams.ts      several streams of one lane folded into one result; the stream-count options
 src/request.ts      what the page may ask a race for: machines, size, streams

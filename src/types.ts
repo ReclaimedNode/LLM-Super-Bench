@@ -58,7 +58,7 @@ export interface RaceConfig {
   port: number;
   maxTokens: number;
   /** "off" sends every machine the switch that turns thinking off. Absent or "auto" leaves the model as it is. */
-  thinking?: "auto" | "low" | "off";
+  thinking?: "auto" | "low" | "high" | "off";
   /** Sent to every machine on every request. 0 asks for greedy decoding, the fair default for a speed race. */
   temperature: number;
   /**
@@ -290,6 +290,10 @@ export interface RunLogRecord {
   model: string;
   preset: PresetId;
   promptChars: number;
+  /** The kind of text asked for. Absent means prose. */
+  text?: import("./texts.ts").TextKind;
+  /** True when every server was asked to write to the reply limit. */
+  fixedLength?: boolean;
   /** First streamed line of any kind, empty text included. */
   firstResponseSec: number | null;
   /** First streamed line carrying actual text. */

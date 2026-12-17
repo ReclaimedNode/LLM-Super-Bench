@@ -204,9 +204,9 @@ describe("the setup travels with the results", () => {
     const rows = summarizeCell("4k", 1, [[result]]);
     const csv = sweepCsv(rows, { "lane-0": { engine: "llama.cpp", modelFile: "Foo-Q8_0.gguf", quant: "Q8_0", build: "b1", slots: 2, contextPerSlot: 131072, vision: false, notes: "a, b" } }, { maxTokens: 512, thinking: "low", temperature: 0 });
     const [head, line] = csv.trimEnd().split("\n");
-    expect(head).toEndWith("engine,model_file,quant,llama_cpp_build,slots,context_per_slot,machine_notes,reply_length,thinking,temperature,top_p,top_k");
+    expect(head).toEndWith("engine,model_file,quant,llama_cpp_build,slots,context_per_slot,machine_notes,reply_length,thinking,temperature,top_p,top_k,text_type,reply_tokens_median,reply_tokens_min,reply_tokens_max,fixed_length,ended_early_runs,gpu_watts_avg,gpu_watts_peak,gpu_temp_peak_c,thermal_slowdown_samples");
     // top_p and top_k are blank: they were not sent, so each server used its own.
-    expect(line).toEndWith('llama.cpp,Foo-Q8_0.gguf,Q8_0,b1,2,131072,"a, b",512,low,0,,');
+    expect(line).toEndWith('llama.cpp,Foo-Q8_0.gguf,Q8_0,b1,2,131072,"a, b",512,low,0,,,prose,101,101,101,no,,,,,');
   });
 });
 

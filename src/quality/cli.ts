@@ -10,6 +10,11 @@
  *   bun run quality --suite scicode --max-tokens 4096                runs the model's code in Docker
  *   bun run quality --suite hle --limit 200 --judge "Claude"         graded by a second model, only when named
  *
+ *   bun run quality --suite gsm8k --limit 200 --thinking off,low,high   each setting in turn, side by side in one file
+ *   bun run quality --resume                                         finish the newest run that was stopped
+ *
+ * Every answer is written to results/quality-<start time>.partial.jsonl as it arrives, so a stopped run loses nothing.
+ *
  * Tests: ifeval, mmlu-pro, mmlu, gsm8k, math500, longctx, mmmu-pro, scicode, hle. A published test needs its
  * questions once: bun run quality:fetch <test>. Writes results/quality-<time>.json.
  * Terminal-Bench is run by its own harness: bun run tbench. tool-eval-bench by its own program: bun run tooleval.
@@ -32,6 +37,10 @@ import type { JudgeConfig } from "./judge.ts";
 import { SANDBOX_IMAGE, dockerSandbox } from "./scicode.ts";
 import type { Suite, SuiteId } from "./suites.ts";
 import { runQuality } from "./runner.ts";
+import { compareAnswers, compareSentence, scoreRange } from "../stats.ts";
+import { PARTIAL_FORMAT, PartialFile, findPartial, fingerprintDiff, hashOf, loadPartial, questionsHash, stampOf } from "./partial.ts";
+import type { Fingerprint, PartialRun } from "./partial.ts";
+import type { Thinking } from "../settings.ts";
 import type { MachineQuality } from "./runner.ts";
 import type { MachineSetup } from "../details.ts";
 import type { PresetId } from "../types.ts";
@@ -43,7 +52,9 @@ export interface QualityArgs {
   limit: number | null;
   machines: string[] | null;
   maxTokens: number;
-  thinking?: "auto" | "low" | "off";
+  thinking?: Thinking;
+  /** Several thinking settings, run one after another on each machine and saved side by side. Set only when there are two or more. */
+  levels?: Thinking[];
   streams: number;
   /** A judged test's judge: a machine's name, or a URL and model id. */
   judge?: string;
@@ -84,7 +95,14 @@ export function parseQualityArgs(argv: string[]): { ok: true; args: QualityArgs 
       case "--limit": args.limit = Number(next()); break;
       case "--machines": args.machines = list(next() ?? ""); break;
       case "--max-tokens": args.maxTokens = Number(next()); break;
-      case "--thinking": args.thinking = next() as QualityArgs["thinking"]; break;
+      case "--thinking": {
+        const v = [...new Set(list(next() ?? ""))] as Thinking[];
+        const bad = v.find((x) => !["auto", "low", "high", "off"].includes(x));
+        if (bad !== undefined || v.length === 0) return { ok: false, error: "--thinking takes auto, low, high or off, or several with commas (off,low,high) to compare them." };
+        args.thinking = v[0]!;
+        if (v.length > 1) args.levels = v;
+        break;
+      }
       case "--streams": args.streams = Number(next()); break;
       case "--judge": args.judge = next() ?? ""; break;
       case "--judge-url": args.judgeUrl = next() ?? ""; break;
@@ -93,7 +111,7 @@ export function parseQualityArgs(argv: string[]): { ok: true; args: QualityArgs 
       case "--background": args.background = true; break;
       case "--sandbox-timeout": args.sandboxTimeoutSec = Number(next()); break;
       case "--docker": args.docker = next() ?? ""; break;
-      default: return { ok: false, error: `Unknown option ${a}. Options: --suite, --sizes, --limit, --machines, --max-tokens, --thinking, --streams, --judge, --judge-url, --judge-model, --text-only, --background, --sandbox-timeout, --docker.` };
+      default: return { ok: false, error: `Unknown option ${a}. Options: --suite, --sizes, --limit, --machines, --max-tokens, --thinking, --streams, --judge, --judge-url, --judge-model, --text-only, --background, --sandbox-timeout, --docker, or --resume on its own.` };
     }
   }
   const suite = SUITES[args.suite];
@@ -136,7 +154,8 @@ export interface QualityFile {
     /** Prompt sizes, for the long-context test. */
     sizes?: string[];
   };
-  settings: { maxTokens: number; thinking: "auto" | "low" | "off"; temperature: 0 };
+  /** thinking is "mixed" when the run compared several settings; each machine then carries its own. */
+  settings: { maxTokens: number; thinking: Thinking | "mixed"; temperature: 0 };
   /** Present only when a second model graded the answers: which one. Scores without it were checked by code. */
   judge?: { label: string; model: string };
   /** Settings particular to one test (SciCode's background and sandbox, HLE's text-only choice). */
@@ -148,6 +167,8 @@ export interface QualityFile {
     model: string;
     setup: MachineSetup | null;
     watts?: number;
+    /** Only when the run compared several thinking settings. */
+    thinking?: Thinking;
     result: MachineQuality;
   }[];
 }
@@ -160,7 +181,9 @@ export function buildQualityFile(o: {
   results: MachineQuality[];
   questions: number;
   maxTokens: number;
-  thinking: "auto" | "low" | "off";
+  thinking: Thinking | "mixed";
+  /** Each machine's own setting, in the order of config.lanes, when the run compared several. */
+  laneThinking?: Thinking[];
   tool?: QualityFile["tool"];
   judge?: JudgeConfig;
   options?: QualityFile["options"];
@@ -193,6 +216,7 @@ export function buildQualityFile(o: {
         model: baseName(lane.displayModel ?? lane.model),
         setup: o.setups[r.laneId] ?? null,
         ...(lane.watts !== undefined ? { watts: lane.watts } : {}),
+        ...(o.laneThinking?.[i] ? { thinking: o.laneThinking[i] } : {}),
         result: r,
       };
     }),
@@ -206,12 +230,13 @@ export function formatTable(file: QualityFile): string {
   const judged = file.judge !== undefined;
   const toolEval = file.benchmark.id === "tool-eval";
   const head = ifeval ? "PROMPTS RIGHT (STRICT)" : scicode ? "PROBLEMS RIGHT" : file.benchmark.id === "terminal-bench" ? "TASKS PASSED" : toolEval ? "PASSED" : judged ? "RIGHT (JUDGED)" : loose ? "RIGHT (STRICT)" : "RIGHT";
-  const rows = [["MACHINE", head, ...(loose ? [toolEval ? "PASS OR PARTIAL" : "LOOSE"] : []), ...(toolEval ? ["POINTS"] : []), ...(ifeval ? ["RULES RIGHT"] : []), ...(scicode ? ["STEPS RIGHT"] : []), "NO REPLY", "CUT OFF", "ONLY THINKING", ...(judged ? ["NOT GRADED"] : [])]];
+  const rows = [["MACHINE", head, "95% RANGE", ...(loose ? [toolEval ? "PASS OR PARTIAL" : "LOOSE"] : []), ...(toolEval ? ["POINTS"] : []), ...(ifeval ? ["RULES RIGHT"] : []), ...(scicode ? ["STEPS RIGHT"] : []), "NO REPLY", "CUT OFF", "ONLY THINKING", ...(judged ? ["NOT GRADED"] : [])]];
   for (const m of file.machines) {
     const r = m.result;
     rows.push([
       m.label,
       pct(r.score.promptStrict),
+      rangeText(file.benchmark.id, r),
       ...(loose ? [pct(r.score.promptLoose)] : []),
       // tool-eval-bench's own score: pass 2 points, partial 1, so the mean of the two shares.
       ...(toolEval ? [pct((r.score.promptStrict + r.score.promptLoose) / 2)] : []),
@@ -224,6 +249,42 @@ export function formatTable(file: QualityFile): string {
   }
   const widths = rows[0]!.map((_, c) => Math.max(...rows.map((r) => r[c]!.length)));
   return rows.map((r) => r.map((cell, c) => cell.padEnd(widths[c]!)).join("  ")).join("\n");
+}
+
+/** "74.0-84.9%": where the score would probably land with other questions like these. */
+export function rangeText(benchmark: string, r: MachineQuality): string {
+  const range = scoreRange(benchmark, r.outcomes);
+  return range ? `${(range.low * 100).toFixed(1)}-${pct(range.high)}` : "-";
+}
+
+/** Whether each pair of machines really differs, one sentence a pair. Empty for one machine. */
+export function comparisonLines(file: QualityFile): string[] {
+  const out: string[] = [];
+  file.machines.forEach((a, i) => {
+    for (const b of file.machines.slice(i + 1)) {
+      out.push(compareSentence(a.label, b.label, compareAnswers(file.benchmark.id, a.result.outcomes, b.result.outcomes)));
+    }
+  });
+  return out;
+}
+
+/** What the answers cost, one row per machine. Empty when nothing was timed (another harness ran the test). */
+export function formatCost(file: QualityFile): string {
+  if (!file.machines.some((m) => m.result.cost)) return "";
+  const whole = (x: number | null | undefined) => (x === null || x === undefined ? "-" : Math.round(x).toLocaleString("en-US"));
+  const rows = [["MACHINE", "TOKENS PER ANSWER", "TOKENS PER RIGHT ANSWER", "SECONDS PER RIGHT ANSWER", "ALL TOKENS", "ANSWERING TIME"]];
+  for (const m of file.machines) {
+    const c = m.result.cost;
+    rows.push([m.label, whole(c?.medianTokens), whole(c?.tokensPerRight), c?.secPerRight != null ? c.secPerRight.toFixed(1) : "-", whole(c?.tokens), c ? durationText(c.busySec) : "-"]);
+  }
+  const widths = rows[0]!.map((_, c) => Math.max(...rows.map((r) => r[c]!.length)));
+  return rows.map((r) => r.map((cell, c) => cell.padEnd(widths[c]!)).join("  ").trimEnd()).join("\n");
+}
+
+function durationText(sec: number): string {
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const min = Math.floor(sec / 60);
+  return min < 60 ? `${min}m ${Math.round(sec % 60)}s` : `${Math.floor(min / 60)}h ${min % 60}m`;
 }
 
 /** One line per machine that will be asked: its name, model and engine. Never its address. */
@@ -265,8 +326,59 @@ export async function ensureSandboxImage(docker: string): Promise<{ ok: true } |
   return { ok: true };
 }
 
+/**
+ * Each machine once per thinking setting, as machines of their own ("CMP 170HX (thinking low)"), so the run,
+ * the file and the page treat the settings like any other comparison.
+ */
+export function laneLevels(config: RaceConfig, ids: string[], levels: Thinking[]): { config: RaceConfig; laneThinking: Thinking[]; from: string[]; groups: string[][] } {
+  const lanes: RaceConfig["lanes"] = [];
+  const laneThinking: Thinking[] = [];
+  const from: string[] = [];
+  const groups = levels.map(() => [] as string[]);
+  for (const id of ids) {
+    const lane = config.lanes[Number(id.replace("lane-", ""))]!;
+    levels.forEach((level, g) => {
+      groups[g]!.push(`lane-${lanes.length}`);
+      lanes.push({ ...lane, label: `${lane.label} (thinking ${level})` });
+      laneThinking.push(level);
+      from.push(id);
+    });
+  }
+  return { config: { ...config, lanes }, laneThinking, from, groups };
+}
+
+/** `--resume [file]` stands alone: everything else comes from the file. */
+export function parseResume(argv: string[]): { resume: false } | { resume: true; file: string | null } | { error: string } {
+  if (!argv.includes("--resume")) return { resume: false };
+  const rest = argv.filter((a) => a !== "--resume");
+  if (rest.length > 1 || rest.some((a) => a.startsWith("--"))) return { error: "--resume goes on its own (or with the .partial.jsonl file to finish): the rest of the run's settings are in that file." };
+  return { resume: true, file: rest[0] ?? null };
+}
+
+const RESULTS_DIR = resolve(PROJECT_ROOT, "results");
+
 async function main(): Promise<number> {
-  const parsed = parseQualityArgs(process.argv.slice(2));
+  let argv = process.argv.slice(2);
+  const asksResume = parseResume(argv);
+  if ("error" in asksResume) {
+    console.error(asksResume.error);
+    return 2;
+  }
+  let earlier: PartialRun | null = null;
+  let partial: PartialFile | null = null;
+  if (asksResume.resume) {
+    const path = await findPartial(RESULTS_DIR, asksResume.file);
+    earlier = path ? await loadPartial(path) : null;
+    if (!path || !earlier) {
+      console.error(asksResume.file ? `${asksResume.file} is not an unfinished quality run.` : "No unfinished quality run in results/.");
+      return 1;
+    }
+    partial = new PartialFile(path);
+    argv = earlier.header.argv;
+    console.log(`Finishing the run started ${earlier.header.createdAt.slice(0, 16).replace("T", " ")} UTC: bun run quality ${argv.join(" ")}`);
+    console.log(`${earlier.kept} answer(s) kept${earlier.retry > 0 ? `, ${earlier.retry} with no reply or no grade will be asked again` : ""}.`);
+  }
+  const parsed = parseQualityArgs(argv);
   if (!parsed.ok) {
     console.error(parsed.error);
     return 2;
@@ -310,45 +422,104 @@ async function main(): Promise<number> {
   const questions = built.questions;
   if (loaded.usedExample) console.error("No race.config.json yet, so this would ask the example mock machines. Add your machines first.");
   const config: RaceConfig = { ...loaded.config, ...(args.thinking !== undefined ? { thinking: args.thinking } : {}), maxTokens: args.maxTokens };
-  const picked = laneIdsFor(config, args.machines);
-  if (!picked.ok) {
-    console.error(picked.error);
+  const named = laneIdsFor(config, args.machines);
+  if (!named.ok) {
+    console.error(named.error);
     return 2;
   }
-  const served = withServedModels(config, await readLanesState());
-  const asked = await setupFor(served, picked.ids);
+  const own = withServedModels(config, await readLanesState());
+  const ownSetups = await setupFor(own, named.ids);
   const thinking = config.thinking ?? "auto";
+  const split = laneLevels(own, named.ids, args.levels ?? [thinking]);
+  // One setting is the ordinary run, with the machines and ids they always had.
+  const served = args.levels ? split.config : own;
+  const groups = args.levels ? split.groups : [named.ids];
+  const picked = { ids: groups.flat() };
+  const levelOf = (laneId: string): Thinking => (args.levels ? split.laneThinking[Number(laneId.replace("lane-", ""))]! : thinking);
+  const asked = {
+    setups: args.levels ? Object.fromEntries(split.from.flatMap((id, i) => (ownSetups.setups[id] ? [[`lane-${i}`, ownSetups.setups[id]!]] : []))) : ownSetups.setups,
+  };
+  const laneRun = (laneId: string) => {
+    const lane = served.lanes[Number(laneId.replace("lane-", ""))]!;
+    return { laneId, lane, extraBody: extraBodyFor(lane, levelOf(laneId), asked.setups[laneId]?.engine ?? lane.engine) };
+  };
   console.log("Machines:\n" + describeMachines(served.lanes, asked.setups, picked.ids).join("\n"));
   if (suite.vision) {
     for (const id of picked.ids) {
       if (asked.setups[id]?.vision === false) console.error(`  ${served.lanes[Number(id.replace("lane-", ""))]!.label} says its model does not take pictures: its answers will come back as NO REPLY.`);
     }
   }
-  console.log(`Asking ${picked.ids.length} machine(s) ${questions.length} ${suite.name} question(s), ${args.streams} at a time each. Reply limit ${args.maxTokens} tokens, thinking ${thinking}.`);
-  const results = await runQuality({
-    lanes: picked.ids.map((laneId) => {
-      const lane = served.lanes[Number(laneId.replace("lane-", ""))]!;
-      return { laneId, lane, extraBody: extraBodyFor(lane, thinking, asked.setups[laneId]?.engine ?? lane.engine) };
-    }),
-    questions,
-    maxTokens: args.maxTokens,
-    streams: args.streams,
-    timeoutMs: 300_000,
-    onProgress: (laneId, done, total) => {
-      if (done === total || done % 10 === 0) console.log(`  ${served.lanes[Number(laneId.replace("lane-", ""))]!.label}: ${done}/${total}`);
-    },
-  });
+  console.log(`Asking ${picked.ids.length} machine(s) ${questions.length} ${suite.name} question(s), ${args.streams} at a time each. Reply limit ${args.maxTokens} tokens, thinking ${(args.levels ?? [thinking]).join(", then ")}.`);
   const options: Record<string, string | number | boolean> = {};
   if (suite.sandboxed) Object.assign(options, { background: args.background, sandboxTimeoutSec: args.sandboxTimeoutSec, sandboxImage: SANDBOX_IMAGE });
   if (args.suite === "hle") options.textOnly = args.textOnly;
-  const file = buildQualityFile({ suite, sizes: args.sizes, config: served, setups: asked.setups, results, questions: questions.length, maxTokens: args.maxTokens, thinking, tool: await toolInfo(), ...(judge ? { judge } : {}), options });
-  const stamp = file.createdAt.replace(/[:.]/g, "-");
-  await mkdir(resolve(PROJECT_ROOT, "results"), { recursive: true });
-  await writeFile(resolve(PROJECT_ROOT, `results/quality-${stamp}.json`), JSON.stringify(file, null, 2) + "\n");
+  const fingerprint: Fingerprint = {
+    test: args.suite,
+    questions: questionsHash(questions),
+    "reply limit": args.maxTokens,
+    machines: JSON.stringify(picked.ids.map((id) => { const l = laneRun(id).lane; return [id, l.label, l.model]; })),
+    "request settings": hashOf(picked.ids.map((id) => laneRun(id).extraBody ?? null)),
+    judge: judge ? `${judge.label} ${judge.model}` : "",
+    options: JSON.stringify(options),
+  };
+  // The finished file keeps the time the run started, so finishing it twice replaces it instead of leaving two.
+  const createdAt = earlier?.header.createdAt ?? new Date().toISOString();
+  if (earlier) {
+    const changed = fingerprintDiff(earlier.header.fingerprint, fingerprint);
+    if (changed.length > 0) {
+      console.error(`This run cannot be finished: what it asks has changed since it started (${changed.join(", ")}). Mixing the two would score neither. Put it back, or start a new run.`);
+      return 1;
+    }
+    partial!.startSession();
+  } else {
+    partial = await PartialFile.create(RESULTS_DIR, { format: PARTIAL_FORMAT, version: 1, createdAt, argv, fingerprint });
+  }
+
+  // The first Ctrl-C stops asking and says how to carry on; a second ends the program at once.
+  const stop = new AbortController();
+  const onSignal = () => (stop.signal.aborted ? process.exit(130) : stop.abort());
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  const results: MachineQuality[] = [];
+  // Thinking settings run one after another: two at once on one machine would slow each other down.
+  for (const group of groups) {
+    if (stop.signal.aborted) break;
+    if (args.levels) console.log(`\nThinking ${levelOf(group[0]!)}:`);
+    results.push(...await runQuality({
+      lanes: group.map(laneRun),
+      questions,
+      maxTokens: args.maxTokens,
+      streams: args.streams,
+      timeoutMs: 300_000,
+      signal: stop.signal,
+      ...(earlier ? { done: earlier.done, earlierBusySec: earlier.busySec } : {}),
+      onOutcome: (laneId, index, outcome, busySec) => partial!.add(laneId, index, outcome, busySec),
+      onProgress: (laneId, done, total) => {
+        if (done === total || done % 10 === 0) console.log(`  ${served.lanes[Number(laneId.replace("lane-", ""))]!.label}: ${done}/${total}`);
+      },
+    }));
+  }
+  process.off("SIGINT", onSignal);
+  process.off("SIGTERM", onSignal);
+  if (stop.signal.aborted) {
+    console.log(`\nStopped. Every finished answer is saved. Carry on with:  bun run quality --resume`);
+    return 130;
+  }
+  results.sort((a, b) => picked.ids.indexOf(a.laneId) - picked.ids.indexOf(b.laneId));
+  const file = buildQualityFile({ suite, sizes: args.sizes, config: served, setups: asked.setups, results, questions: questions.length, maxTokens: args.maxTokens, thinking: args.levels ? "mixed" : thinking, ...(args.levels ? { laneThinking: split.laneThinking } : {}), tool: await toolInfo(), ...(judge ? { judge } : {}), options, now: new Date(createdAt) });
+  const stamp = stampOf(file.createdAt);
+  await mkdir(RESULTS_DIR, { recursive: true });
+  await writeFile(resolve(RESULTS_DIR, `quality-${stamp}.json`), JSON.stringify(file, null, 2) + "\n");
+  const unanswered = results.reduce((n, r) => n + r.errors + (r.ungraded ?? 0), 0);
+  if (unanswered === 0) await partial!.remove();
   console.log("\n" + formatTable(file));
+  for (const line of comparisonLines(file)) console.log(line);
+  const cost = formatCost(file);
+  if (cost) console.log("\n" + cost + (args.streams > 1 ? `\nSeconds are with ${args.streams} questions at once, so compare them only with runs that did the same.` : ""));
   console.log(`\nSaved results/quality-${stamp}.json.`);
-  const groups = formatGroups(file);
-  if (groups) console.log("\n" + groups);
+  if (unanswered > 0) console.log(`${unanswered} question(s) got no reply or no grade and count as not right. To ask only those again:  bun run quality --resume`);
+  const kinds = formatGroups(file);
+  if (kinds) console.log("\n" + kinds);
   console.log(`\n${suite.name}. Source: ${suite.source}. Licence: ${suite.license}.`);
   if (judge) console.log(`Graded by ${judge.label} (${baseName(judge.model)}), not by code. NOT GRADED counts questions the judge did not answer; they are counted as not right.`);
   if (suite.sandboxed) console.log("PROBLEMS RIGHT counts a problem only when every step passed its tests; STEPS RIGHT is the share of steps that passed. Each step's result is in the results file.");

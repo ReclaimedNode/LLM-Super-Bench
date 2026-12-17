@@ -37,7 +37,7 @@ export interface RunFile {
    * temperature, topP and topK are how every machine was asked to sample; files made before they were
    * recorded have no temperature, and topP / topK appear only when they were sent.
    */
-  settings: { maxTokens: number; thinking: "auto" | "low" | "off"; temperature?: number; topP?: number; topK?: number };
+  settings: { maxTokens: number; thinking: "auto" | "low" | "high" | "off"; temperature?: number; topP?: number; topK?: number; fixedLength?: boolean };
   /** False when a sweep was stopped before it finished. */
   complete: boolean;
   /** Which version of this tool made the file. */
@@ -55,10 +55,12 @@ export interface BuildRunFileOptions {
   tool?: { version: string; commit: string | null };
   setups: Record<string, MachineSetup>;
   maxTokens: number;
-  thinking?: "auto" | "low" | "off";
+  thinking?: "auto" | "low" | "high" | "off";
   /** How every machine was asked to sample (settings.ts samplingOf). */
   sampling?: { temperature: number; topP?: number; topK?: number };
   complete?: boolean;
+  /** True when every server was asked to write to the reply limit. */
+  fixedLength?: boolean;
   now?: Date;
 }
 
@@ -77,6 +79,7 @@ export function buildRunFile(o: BuildRunFileOptions): RunFile {
       ...(o.sampling ? { temperature: o.sampling.temperature } : {}),
       ...(o.sampling?.topP !== undefined ? { topP: o.sampling.topP } : {}),
       ...(o.sampling?.topK !== undefined ? { topK: o.sampling.topK } : {}),
+      ...(o.fixedLength ? { fixedLength: true } : {}),
     },
     complete: o.complete ?? true,
     ...(o.tool ? { tool: o.tool } : {}),

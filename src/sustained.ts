@@ -19,11 +19,14 @@
 
 import { peakText } from "./memory.ts";
 import type { MemoryPeak } from "./memory.ts";
+import { sizeAndKind } from "./texts.ts";
+import type { TextKind } from "./texts.ts";
 import type { PresetId } from "./types.ts";
 
 /** The part of a sweep row this needs. A SweepRow is one. */
 export interface SustainedInput {
   preset: PresetId;
+  text?: TextKind;
   concurrency: number;
   laneId: string;
   label: string;
@@ -38,6 +41,8 @@ export type SustainedStop = "failed-runs" | "failed-streams" | "queue";
 
 export interface SustainedRow {
   preset: PresetId;
+  /** The kind of text asked for. Absent means prose. */
+  text?: TextKind;
   laneId: string;
   label: string;
   /** The highest clean stream count. Null when even the lowest one tried was not clean. */
@@ -91,7 +96,7 @@ function sentenceFor(label: string, preset: string, sustained: number | null, to
 export function sustainedStreams(rows: SustainedInput[]): SustainedRow[] {
   const groups = new Map<string, SustainedInput[]>();
   for (const row of rows) {
-    const key = `${row.preset}\u0000${row.laneId}`;
+    const key = `${row.preset}\u0000${row.text ?? ""}\u0000${row.laneId}`;
     const list = groups.get(key);
     if (list) list.push(row);
     else groups.set(key, [row]);
@@ -116,13 +121,14 @@ export function sustainedStreams(rows: SustainedInput[]): SustainedRow[] {
     const top = levels.at(-1)!.concurrency;
     out.push({
       preset: head.preset,
+      ...(head.text ? { text: head.text } : {}),
       laneId: head.laneId,
       label: head.label,
       sustained,
       top,
       stoppedAt: bad?.concurrency ?? null,
       stop: bad ? stop : null,
-      sentence: sentenceFor(head.label, head.preset, sustained, top, bad, bad ? stop : null),
+      sentence: sentenceFor(head.label, sizeAndKind(head.preset, head.text), sustained, top, bad, bad ? stop : null),
     });
   }
   return out;

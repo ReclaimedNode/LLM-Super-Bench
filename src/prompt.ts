@@ -6,6 +6,8 @@
  * is the FIRST line, which breaks prefix caching immediately.
  */
 
+import { textTask } from "./texts.ts";
+import type { TextKind } from "./texts.ts";
 import type { PresetId } from "./types.ts";
 
 export interface PresetSpec {
@@ -103,15 +105,19 @@ export function buildPrompt(opts: {
   sourceText: string;
   charsPerToken: number;
   runId: string;
+  /** What kind of text the reply should be. Absent means prose, the race as it always was. */
+  text?: TextKind;
 }): BuiltPrompt {
   const spec = PRESETS[opts.preset];
-  const targetChars = targetCharsFor(opts.preset, opts.charsPerToken);
-  const body = targetChars > 0 ? trimToChars(opts.sourceText, targetChars) : "";
+  const presetChars = targetCharsFor(opts.preset, opts.charsPerToken);
+  const task = opts.text && opts.text !== "prose" ? textTask(opts.text, opts.preset, presetChars, opts.sourceText) : null;
+  const targetChars = task ? task.chars : presetChars;
+  const body = targetChars > 0 ? trimToChars(task ? task.source : opts.sourceText, targetChars) : "";
 
   // First line, always. Cache-busting depends on it being first.
   const runIdLine = `[race-run ${opts.runId}]`;
 
-  const parts = [runIdLine, spec.instruction];
+  const parts = [runIdLine, task ? task.instruction : spec.instruction];
   if (body) parts.push(body);
   const text = parts.join("\n\n");
 

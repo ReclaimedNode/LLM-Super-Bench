@@ -116,7 +116,7 @@ describe("tool-eval-bench: results file", () => {
     });
     const lines = summaryLines(file, [[low], [high]]);
     const table = lines[0]!.split("\n");
-    expect(table[0]).toStartWith("MACHINE               PASSED  PASS OR PARTIAL  POINTS  NO REPLY");
+    expect(table[0]).toStartWith("MACHINE               PASSED  95% RANGE   PASS OR PARTIAL  POINTS  NO REPLY");
     expect(table[1]).toContain("86.7%");
     expect(table[1]).toContain("90.0%");
     expect(table[2]).toContain("80.0%");

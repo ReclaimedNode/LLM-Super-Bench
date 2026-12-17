@@ -44,6 +44,12 @@ export function presetRank(id) {
   return i === -1 ? 99 : i;
 }
 
+const TEXT_LABELS = { prose: "Prose", code: "Code", json: "JSON", rewrite: "Rewrite" };
+const TEXT_ORDER = Object.keys(TEXT_LABELS);
+export function textLabel(kind) {
+  return TEXT_LABELS[kind] ?? String(kind);
+}
+
 // ---------------------------------------------------------------- what is measured
 
 export const METRICS = [
@@ -56,6 +62,8 @@ export const METRICS = [
   { key: "totalSec", label: "Total time", unit: () => "seconds", lowerBetter: true, digits: 2, note: "Seconds from sending the request to the last word. Lower is better." },
   { key: "hostMemory", label: "Host memory at peak", unit: () => "GB", lowerBetter: true, digits: 1, note: "The most host memory the machine had in use while this ran, everything on it included. Not a score." },
   { key: "gpuMemory", label: "GPU memory at peak", unit: () => "GB", lowerBetter: true, digits: 1, note: "The most GPU memory in use while this ran, every card together. Not a score." },
+  { key: "gpuWatts", label: "GPU power", unit: () => "watts", lowerBetter: true, digits: 0, note: "What the GPUs drew on average while this ran, every card together. Not the whole machine, and not a score." },
+  { key: "gpuTemp", label: "GPU temperature at peak", unit: () => "degrees C", lowerBetter: true, digits: 0, note: "The hottest any card got while this ran. Not a score." },
 ];
 
 // ---------------------------------------------------------------- run files
@@ -90,6 +98,10 @@ function cleanMemory(m) {
     gpuTotalGb: gpu ? gpuTotalGb : null,
     gpus: gpu ? Math.max(1, Math.floor(finite(m.gpus) ?? 1)) : 0,
     swapPeakGb: finite(m.swapPeakGb),
+    gpuWattsAvg: finite(m.gpuWattsAvg),
+    gpuWattsPeak: finite(m.gpuWattsPeak),
+    gpuTempPeakC: finite(m.gpuTempPeakC),
+    slowedSamples: finite(m.slowedSamples),
   };
 }
 const flat = (v) => (v === null ? null : { median: v, min: v, max: v });
@@ -100,6 +112,9 @@ export function memoryText(m) {
   const part = (used, total) => `${used.toFixed(1)} of ${total.toFixed(1)} GB (${Math.round((used / total) * 100)}%)`;
   const out = [`host ${part(m.hostPeakGb, m.hostTotalGb)}`];
   if (m.gpuPeakGb !== null) out.push(`GPU ${part(m.gpuPeakGb, m.gpuTotalGb)}${m.gpus > 1 ? ` over ${m.gpus} cards` : ""}`);
+  if (m.gpuWattsAvg !== null && m.gpuWattsAvg !== undefined) out.push(`GPU ${m.gpuWattsAvg} W on average`);
+  if (m.gpuTempPeakC !== null && m.gpuTempPeakC !== undefined) out.push(`${m.gpuTempPeakC} C at the hottest`);
+  if (m.slowedSamples) out.push(`slowed by heat in ${m.slowedSamples} of ${m.samples} samples`);
   return out.join(", ");
 }
 
@@ -122,6 +137,8 @@ export function readRunFile(raw) {
     const memory = cleanMemory(r.memory);
     rows.push({
       preset,
+      // Absent means prose, as in every file from before there was a choice.
+      text: TEXT_ORDER.includes(r.text) ? r.text : "prose",
       concurrency: Math.floor(concurrency),
       laneId: text(r.laneId, 20),
       label,
@@ -136,11 +153,15 @@ export function readRunFile(raw) {
       promptSpeed: cleanSpread(r.promptSpeed),
       totalSec: cleanSpread(r.totalSec),
       promptTokens: finite(r.promptTokens),
+      replyTokens: cleanSpread(r.replyTokens),
+      endedEarly: finite(r.endedEarly),
       // Files from before these existed have none: no failed streams known, no memory sampled.
       failedStreams: finite(r.failedStreams),
       memory,
       hostMemory: flat(memory ? memory.hostPeakGb : null),
       gpuMemory: flat(memory ? memory.gpuPeakGb : null),
+      gpuWatts: flat(memory ? memory.gpuWattsAvg : null),
+      gpuTemp: flat(memory ? memory.gpuTempPeakC : null),
     });
   }
   if (rows.length === 0) return { ok: false, error: "No usable results were found in this file." };
@@ -170,7 +191,7 @@ export function readRunFile(raw) {
     const preset = text(s.preset, 12);
     const top = finite(s.top);
     if (label === "" || preset === "" || top === null) return [];
-    return [{ label, preset, top, sustained: finite(s.sustained), stoppedAt: finite(s.stoppedAt), sentence: text(s.sentence, 400) }];
+    return [{ label, preset, text: TEXT_ORDER.includes(s.text) ? s.text : "prose", top, sustained: finite(s.sustained), stoppedAt: finite(s.stoppedAt), sentence: text(s.sentence, 400) }];
   });
   const settings = raw.settings && typeof raw.settings === "object" ? raw.settings : {};
   return {
@@ -182,11 +203,12 @@ export function readRunFile(raw) {
       tool: raw.tool && typeof raw.tool === "object" ? { version: text(raw.tool.version, 20), commit: /^[0-9a-f]{7,40}$/i.test(text(raw.tool.commit, 40)) ? text(raw.tool.commit, 40).toLowerCase() : null } : null,
       settings: {
         maxTokens: finite(settings.maxTokens),
-        thinking: ["auto", "low", "off"].includes(settings.thinking) ? settings.thinking : "auto",
+        thinking: ["auto", "low", "high", "off"].includes(settings.thinking) ? settings.thinking : "auto",
         // Older files did not record sampling: null here, shown as "not recorded".
         temperature: finite(settings.temperature),
         topP: finite(settings.topP),
         topK: finite(settings.topK),
+        fixedLength: settings.fixedLength === true,
       },
       machines,
       rows,
@@ -238,18 +260,21 @@ export function buildSeries(sources) {
 export function cells(series) {
   const sizes = new Set();
   const streams = new Set();
+  const texts = new Set();
   for (const s of series) for (const r of s.rows) {
+    texts.add(r.text);
     sizes.add(r.preset);
     streams.add(r.concurrency);
   }
   return {
     sizes: [...sizes].sort((a, b) => presetRank(a) - presetRank(b)),
     streams: [...streams].sort((a, b) => a - b),
+    texts: TEXT_ORDER.filter((t) => texts.has(t)),
   };
 }
 
-export function rowAt(series, preset, concurrency) {
-  return series.rows.find((r) => r.preset === preset && r.concurrency === concurrency && r.finished > 0) ?? null;
+export function rowAt(series, preset, concurrency, text = "prose") {
+  return series.rows.find((r) => r.preset === preset && (r.text ?? "prose") === text && r.concurrency === concurrency && r.finished > 0) ?? null;
 }
 
 // ---------------------------------------------------------------- CSV
@@ -273,6 +298,7 @@ export function rowsToCsv(series) {
     "total_median", "total_min", "total_max",
     "failed_streams", "host_mem_peak_gb", "host_mem_total_gb", "gpu_mem_peak_gb", "gpu_mem_total_gb", "swap_peak_gb", "memory_samples",
     "engine", "model_file", "quant", "build", "slots", "context_per_slot", "notes", "max_tokens", "thinking", "temperature", "top_p", "top_k", "watts", "speed_per_watt_median", "tool_version", "tool_commit",
+    "text_type", "reply_tokens_median", "fixed_length", "ended_early_runs", "gpu_watts_avg", "gpu_watts_peak", "gpu_temp_peak_c", "thermal_slowdown_samples",
   ];
   const out = [head.join(",")];
   const trio = (s) => (s ? [s.median, s.min, s.max] : ["", "", ""]);
@@ -287,6 +313,7 @@ export function rowsToCsv(series) {
         s.file.settings.maxTokens, s.file.settings.thinking,
         s.file.settings.temperature ?? "", s.file.settings.topP ?? "", s.file.settings.topK ?? "",
         s.machine?.watts ?? "", r.efficiency ? r.efficiency.median : "", safeText(s.file.tool?.version ?? ""), s.file.tool?.commit ?? "",
+        r.text, r.replyTokens?.median ?? "", s.file.settings.fixedLength ? "yes" : "no", r.endedEarly ?? "", r.memory?.gpuWattsAvg ?? "", r.memory?.gpuWattsPeak ?? "", r.memory?.gpuTempPeakC ?? "", r.memory?.slowedSamples ?? "",
       ].map(csvCell).join(","));
     }
   }
@@ -374,19 +401,57 @@ export function barChartSvg({ title, note, unit, digits = 1, bars }) {
   return frame(W, H, title, note, body, `<text x="20" y="${H - 14}" font-size="11" fill="${COLORS.muted}">LLM-Super-Bench · line shows the lowest and highest run</text>`);
 }
 
+// ---------------------------------------------------------------- sideways bars: for long names and many of them
+
+/** Like barChartSvg, with each name on its own line above its bar. `top` fixes the axis (100 for a percentage). */
+export function rowChartSvg({ title, note, unit, digits = 1, bars, top: fixed = null, spanNote = "" }) {
+  const W = 640, left = 20, right = 84, head = 66, row = 46, foot = 44;
+  const H = head + row * Math.max(1, bars.length) + foot;
+  const max = fixed ?? niceMax(Math.max(0, ...bars.map((b) => b.max ?? b.value ?? 0)) * 1.05);
+  const x = (v) => left + ((W - left - right) * Math.min(v, max)) / max;
+  let body = "";
+  const bottom = head + row * Math.max(1, bars.length);
+  const tickD = tickDigits(max / 4);
+  for (let i = 0; i <= 4; i++) {
+    const v = (max * i) / 4;
+    body += `<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${head}" y2="${bottom}" stroke="${i === 0 ? COLORS.base : COLORS.grid}"/>` +
+      `<text x="${x(v).toFixed(1)}" y="${bottom + 16}" font-size="11" text-anchor="${i === 0 ? "start" : "middle"}" fill="${COLORS.muted}">${esc(fmt(v, tickD))}${i === 4 ? ` ${esc(unit)}` : ""}</text>`;
+  }
+  bars.forEach((b, i) => {
+    const y = head + row * i;
+    const mid = y + 31;
+    body += `<text x="${left + 6}" y="${y + 17}" font-size="12" font-weight="600" fill="${COLORS.ink}">${esc(b.label.length > 80 ? b.label.slice(0, 79) + "…" : b.label)}</text>`;
+    if (b.value === null || b.value === undefined) {
+      body += `<text x="${left + 6}" y="${mid + 4}" font-size="12" fill="${COLORS.muted}">no data</text>`;
+      return;
+    }
+    body += `<rect x="${left}" y="${mid - 8}" width="${Math.max(1, x(b.value) - left).toFixed(1)}" height="16" fill="${b.color}"/>`;
+    const span = b.min !== undefined && b.min !== null && b.max !== undefined && b.max !== null && b.max > b.min;
+    if (span) {
+      body += `<line x1="${x(b.min).toFixed(1)}" x2="${x(b.max).toFixed(1)}" y1="${mid}" y2="${mid}" stroke="${COLORS.ink}" stroke-width="2"/>` +
+        [b.min, b.max].map((v) => `<line x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${mid - 5}" y2="${mid + 5}" stroke="${COLORS.ink}" stroke-width="2"/>`).join("");
+    }
+    body += `<text x="${(x(span ? Math.max(b.max, b.value) : b.value) + 8).toFixed(1)}" y="${mid + 5}" font-size="13" font-weight="700" fill="${COLORS.ink}">${esc(fmt(b.value, digits))}</text>`;
+  });
+  return frame(W, H, title, note, body, `<text x="20" y="${H - 10}" font-size="11" fill="${COLORS.muted}">LLM-Super-Bench${spanNote ? ` · ${esc(spanNote)}` : ""}</text>`);
+}
+
 // ---------------------------------------------------------------- line chart: how a number moves
 
 /** lines: [{label, color, shape, points: [{value,min,max}|null]}]; xLabels names each position. */
-export function lineChartSvg({ title, note, unit, digits = 1, xTitle, xLabels, lines }) {
+export function lineChartSvg({ title, note, unit, digits = 1, xTitle, xLabels, lines, top: fixed = null }) {
   const legendRows = Math.max(1, Math.ceil(lines.length / 3));
   const W = 640, H = 340 + (legendRows - 1) * 20, left = 64, right = 28, top = 70, bottom = 250;
   const peak = Math.max(0, ...lines.flatMap((l) => l.points.map((p) => (p ? (p.max ?? p.value) : 0))));
-  const max = niceMax(peak * 1.12);
+  const max = fixed ?? niceMax(peak * 1.12);
   const step = xLabels.length > 1 ? (W - left - right - 20) / (xLabels.length - 1) : 0;
   const x = (i) => (xLabels.length > 1 ? left + 10 + step * i : (left + W - right) / 2);
   const y = (v) => bottom - ((bottom - top) * v) / max;
   let body = axis(left, top, W - right, bottom, max, unit, digits);
+  // Past a dozen positions the labels and the figures would run into each other: label every few, and leave the figures to the axis.
+  const every = Math.ceil(xLabels.length / 12);
   xLabels.forEach((label, i) => {
+    if (i % every !== 0) return;
     body += `<text x="${x(i).toFixed(1)}" y="${bottom + 18}" font-size="12" text-anchor="middle" fill="${COLORS.ink}">${esc(label)}</text>`;
   });
   body += `<text x="${((left + W - right) / 2).toFixed(1)}" y="${bottom + 38}" font-size="11" text-anchor="middle" fill="${COLORS.muted}">${esc(xTitle)}</text>`;
@@ -404,6 +469,7 @@ export function lineChartSvg({ title, note, unit, digits = 1, xTitle, xLabels, l
       if (p.max !== undefined && p.min !== undefined && p.max > p.min) {
         body += `<line x1="${x(i).toFixed(1)}" x2="${x(i).toFixed(1)}" y1="${y(p.max).toFixed(1)}" y2="${y(p.min).toFixed(1)}" stroke="${l.color}" stroke-width="1.5" opacity="0.7"/>`;
       }
+      if (every > 1) return;
       body += shapeMark(l.shape, Number(x(i).toFixed(1)), Number(y(p.value).toFixed(1)), 4.5, l.color);
       body += `<text x="${x(i).toFixed(1)}" y="${(y(p.value) - 10).toFixed(1)}" font-size="10" text-anchor="middle" fill="${COLORS.ink2}">${esc(fmt(p.value, digits))}</text>`;
     });

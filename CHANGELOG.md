@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- **Quality runs can be resumed.** Every answer is saved as it arrives; `bun run quality --resume` finishes a stopped
+  run and asks again only what got no reply. The results file is now named for when the run started.
+- **How sure a score is.** Quality tables show a 95% range and say whether two machines really differ, question by
+  question. Repeated trials of one scenario count once.
+- **What a right answer costs**: tokens and seconds per right answer. `--thinking off,low,high` compares settings in
+  one run. **HIGH** is a new thinking setting everywhere.
+- **Quality files on the results page**, which they never reached before, with the new tests beside them.
+- **Single-purpose tests**: `bun run agent` (a conversation with the prompt cache working), `load` (random arrivals, the
+  slowest 5% of waits), `jsontest` (JSON a program can read, asked for and enforced), `router` (what LiteLLM adds) and
+  `soak` (speed, power and heat over 30 minutes).
+- **Sweeps by kind of text** (`--text prose,code,json,rewrite`) and at a **fixed length** (`--fixed-length`), both in the
+  sweep panel. `bun run report` keeps them apart from ordinary races.
+- **GPU power and temperature** beside memory, from `nvidia-smi`, or macmon on a Mac that has it. New columns go at the
+  end of both CSVs.
+- **`scripts/head-to-head.sh` on macOS's own bash 3.2**: without `MACHINES` set it opened an empty list, which that
+  version refuses. New parts, run only when named: `text`, `agent`, `load`, `json`, `soak`.
+
 - **tool-eval-bench** (`bun run tooleval`): runs tool-eval-bench, a deterministic tool-calling benchmark, against each
   machine's address, one at a time, and reads its Markdown report back into an ordinary quality results file: PASSED,
   PASS OR PARTIAL and POINTS (its own score), its categories, rating, median turn time and safety warnings. `--models`

@@ -7,6 +7,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { PROJECT_ROOT } from "./config.ts";
+import type { TextKind } from "./texts.ts";
 import type { LaneResult, PresetId, RunLogRecord } from "./types.ts";
 
 export const DEFAULT_LOG_PATH = resolve(PROJECT_ROOT, "results/runs.jsonl");
@@ -17,6 +18,8 @@ export function toRecord(opts: {
   preset: PresetId;
   promptChars: number;
   ts?: string;
+  text?: TextKind;
+  fixedLength?: boolean;
 }): RunLogRecord {
   const r = opts.result;
   return {
@@ -27,6 +30,9 @@ export function toRecord(opts: {
     model: r.model,
     preset: opts.preset,
     promptChars: opts.promptChars,
+    // Only when they are not the ordinary race, so its record is the line it always was.
+    ...(opts.text && opts.text !== "prose" ? { text: opts.text } : {}),
+    ...(opts.fixedLength ? { fixedLength: true } : {}),
     firstResponseSec: r.firstResponseSec,
     firstWordSec: r.firstWordSec,
     firstWordField: r.firstWordField,

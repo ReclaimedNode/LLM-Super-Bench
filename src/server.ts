@@ -18,7 +18,7 @@ import { MAX_REQUEST_BYTES, makeThrottle, sameOriginOk, withSecurityHeaders } fr
 import { applyEdit, checkMachine, parseEditedLanes } from "./editor.ts";
 import { differences, probeDetails } from "./details.ts";
 import { setupFor } from "./asked.ts";
-import { listRuns, readRunText, saveRun } from "./runstore.ts";
+import { listResults, listRuns, readResultText, readRunText, saveRun } from "./runstore.ts";
 import { toolInfo } from "./toolinfo.ts";
 import { UNKNOWN_CAPACITY, presetFit, probeCapacity, streamLimit } from "./capacity.ts";
 import type { LaneCapacity } from "./capacity.ts";
@@ -43,6 +43,8 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   "/results.html": { file: "results.html", type: "text/html; charset=utf-8" },
   "/results.js": { file: "results.js", type: "text/javascript; charset=utf-8" },
   "/charts.js": { file: "charts.js", type: "text/javascript; charset=utf-8" },
+  "/stats.js": { file: "stats.js", type: "text/javascript; charset=utf-8" },
+  "/more-results.js": { file: "more-results.js", type: "text/javascript; charset=utf-8" },
   "/results.css": { file: "results.css", type: "text/css; charset=utf-8" },
 };
 
@@ -340,7 +342,7 @@ async function handle(req: Request, client: string): Promise<Response> {
 
     // Runs saved in results/, newest first, and one of them by name. Only names that look like a saved run's are served.
     if (url.pathname === "/api/runs" && req.method === "GET") {
-      return Response.json({ runs: await listRuns() }, { headers: { "Cache-Control": "no-store" } });
+      return Response.json({ runs: await listRuns(), results: await listResults() }, { headers: { "Cache-Control": "no-store" } });
     }
     if (url.pathname.startsWith("/api/runs/") && req.method === "GET") {
       let wanted = "";
@@ -349,7 +351,7 @@ async function handle(req: Request, client: string): Promise<Response> {
       } catch {
         /* a broken escape is just a name that matches nothing */
       }
-      const text = await readRunText(wanted);
+      const text = (await readRunText(wanted)) ?? (await readResultText(wanted));
       if (text === null) return Response.json({ error: "No such saved run." }, { status: 404 });
       return new Response(text, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     }
@@ -492,6 +494,7 @@ async function handle(req: Request, client: string): Promise<Response> {
                 sampling: samplingOf(raceConfig),
                 tool,
                 complete: event.complete,
+                fixedLength: request.fixedLength,
               }),
             );
             emit({ ...event, savedAs } as SweepEvent);

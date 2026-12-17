@@ -14,6 +14,8 @@ export interface LaneRunOptions {
   laneId: string;
   lane: LaneConfig;
   prompt: string;
+  /** A whole conversation to send in place of the one prompt. */
+  messages?: { role: "system" | "user" | "assistant"; content: string }[];
   maxTokens: number;
   temperature: number;
   /** Sent only when set, so a server's own default is never overridden by accident. */
@@ -224,7 +226,7 @@ export async function runLane(opts: LaneRunOptions, state: LaneState): Promise<L
       signal: controller.signal,
       body: JSON.stringify({
         model: lane.model,
-        messages: [{ role: "user", content: opts.prompt }],
+        messages: opts.messages ?? [{ role: "user", content: opts.prompt }],
         stream: true,
         // Requirement: ask for usage. Whether the endpoint honours it is
         // recorded, never assumed.

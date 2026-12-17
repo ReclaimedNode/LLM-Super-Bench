@@ -8,6 +8,7 @@
 
 import { DEFAULT_LOG_PATH, readRecords } from "./log.ts";
 import { PRESET_IDS } from "./prompt.ts";
+import { sizeAndKind } from "./texts.ts";
 import { computeRate, laneSpeed, laneThroughput, median, promptSpeed } from "./timing.ts";
 import type { MachineSetup } from "./details.ts";
 import type { RunLogRecord } from "./types.ts";
@@ -43,7 +44,9 @@ export interface ReportRow {
 export function buildReport(records: RunLogRecord[], last: number): ReportRow[] {
   const groups = new Map<string, RunLogRecord[]>();
   for (const r of records) {
-    const key = `${r.lane}\u0000${r.preset}\u0000${r.concurrency ?? 1}`;
+    // Another kind of text, or replies of a forced length, is another measurement too.
+    const what = `${sizeAndKind(r.preset, r.text)}${r.fixedLength ? ", fixed length" : ""}`;
+    const key = `${r.lane}\u0000${what}\u0000${r.concurrency ?? 1}`;
     const arr = groups.get(key);
     if (arr) arr.push(r);
     else groups.set(key, [r]);
@@ -108,9 +111,11 @@ export function buildReport(records: RunLogRecord[], last: number): ReportRow[] 
 
   const presetOrder = PRESET_IDS as string[];
   rows.sort((a, b) => {
-    const pa = presetOrder.indexOf(a.preset);
-    const pb = presetOrder.indexOf(b.preset);
+    const size = (p: string) => p.split(/[ ,]/)[0]!;
+    const pa = presetOrder.indexOf(size(a.preset));
+    const pb = presetOrder.indexOf(size(b.preset));
     if (pa !== pb) return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+    if (a.preset !== b.preset) return a.preset.localeCompare(b.preset);
     if (a.lane !== b.lane) return a.lane.localeCompare(b.lane);
     return a.concurrency - b.concurrency;
   });

@@ -25,6 +25,10 @@
  *               machine without nvidia-smi; on Apple silicon GPU memory is host memory.
  *   swap used   SwapTotal - SwapFree, or vm.swapusage's "used".
  * Each is the PEAK over the samples taken while one race ran.
+ *
+ * The same samples carry what the GPU drew and how hot it was, where the machine says: nvidia-smi on Linux, and
+ * macmon on a Mac that has it (macOS's own powermetrics needs a password; macmon does not). Neither is installed
+ * for you, and a card or a Mac that does not say is left blank.
  */
 
 import { sshArgs } from "./bench/ssh.ts";
@@ -59,12 +63,19 @@ export function memoryScript(intervalSec: number = MEMORY_INTERVAL_SEC, maxSec: 
     '  if [ "$os" = Linux ]; then',
     "    grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo",
     "    if command -v nvidia-smi >/dev/null 2>&1; then",
-    "      nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | sed 's/^/GPU: /'",
+    "      ask() { nvidia-smi --query-gpu=$1 --format=csv,noheader,nounits 2>/dev/null; }",
+    "      base=memory.used,memory.total,power.draw,temperature.gpu,clocks.sm",
+    // The last field was renamed in newer drivers. nvidia-smi refuses the whole question over one unknown field, so try both, then do without.
+    "      { ask $base,clocks_throttle_reasons.active || ask $base,clocks_event_reasons.active || ask $base || ask memory.used,memory.total; } | grep -E '^ *[0-9]' | sed 's/^/GPU: /'",
     "    fi",
     '  elif [ "$os" = Darwin ]; then',
     '    echo "MemSize: $(sysctl -n hw.memsize)"',
     "    vm_stat",
     '    echo "Swap: $(sysctl -n vm.swapusage)"',
+    // Looked for by full path: a command run over ssh has too short a PATH to find it.
+    '    for m in "$HOME/.local/bin/macmon" /opt/homebrew/bin/macmon /usr/local/bin/macmon; do',
+    '      if [ -x "$m" ]; then echo "MACMON: $("$m" pipe -s 1 -i 200 2>/dev/null | head -n 1)"; break; fi',
+    "    done",
     "  fi",
     `  echo "${END}" || exit 0`,
     `  sleep ${every}`,
@@ -83,7 +94,83 @@ export interface MemoryReading {
   /** Null when the machine did not say. */
   swapUsedBytes: number | null;
   /** One entry per card nvidia-smi listed. Empty when there is no nvidia-smi. */
-  gpus: { usedBytes: number; totalBytes: number }[];
+  gpus: GpuReading[];
+  /** What a Mac's GPU drew and how hot it was, from macmon. Absent without it. */
+  macGpu?: { watts: number | null; tempC: number | null; clockMhz: number | null };
+}
+
+export interface GpuReading {
+  usedBytes: number;
+  totalBytes: number;
+  /** Absent where the card does not say. */
+  watts?: number;
+  tempC?: number;
+  clockMhz?: number;
+  /** The driver says it is holding the clock down because of heat. */
+  hot?: boolean;
+}
+
+/** nvidia-smi's reasons for a low clock: hardware slowdown, software thermal, hardware thermal. A power cap (0x4) is ordinary under load and is not one. */
+const HEAT_REASONS = 0x8 | 0x20 | 0x40;
+
+function parseGpuLine(line: string): GpuReading | null {
+  const m = /^GPU:\s*(.+)$/.exec(line);
+  if (!m) return null;
+  const f = m[1]!.split(",").map((x) => x.trim());
+  if (!/^\d+$/.test(f[0] ?? "") || !/^\d+$/.test(f[1] ?? "")) return null;
+  const num = (x: string | undefined) => (x !== undefined && /^\d+(\.\d+)?$/.test(x) ? Number(x) : undefined);
+  const watts = num(f[2]);
+  const tempC = num(f[3]);
+  const clockMhz = num(f[4]);
+  const reasons = /^0x[0-9a-f]+$/i.test(f[5] ?? "") ? BigInt(f[5]!) : null;
+  return {
+    usedBytes: Number(f[0]) * MIB,
+    totalBytes: Number(f[1]) * MIB,
+    ...(watts !== undefined ? { watts } : {}),
+    ...(tempC !== undefined ? { tempC } : {}),
+    ...(clockMhz !== undefined ? { clockMhz } : {}),
+    ...(reasons !== null ? { hot: (reasons & BigInt(HEAT_REASONS)) !== 0n } : {}),
+  };
+}
+
+function parseMacmon(line: string): MemoryReading["macGpu"] | null {
+  let raw: Record<string, unknown>;
+  try {
+    raw = JSON.parse(line.replace(/^MACMON:\s*/, "")) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (typeof raw !== "object" || raw === null) return null;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const temp = (raw.temp ?? {}) as Record<string, unknown>;
+  const usage = Array.isArray(raw.gpu_usage) ? raw.gpu_usage : [];
+  const out = { watts: num(raw.gpu_power), tempC: num(temp.gpu_temp_avg), clockMhz: num(usage[0]) };
+  return out.watts === null && out.tempC === null ? null : out;
+}
+
+/** One sample's power and heat: every card's watts together, the hottest card, the slowest clock. Null fields where nothing said. */
+export interface Heat {
+  watts: number | null;
+  tempC: number | null;
+  clockMhz: number | null;
+  hot: boolean;
+}
+
+export function heatOf(r: MemoryReading): Heat | null {
+  if (r.macGpu) return { ...r.macGpu, hot: false };
+  if (r.gpus.length === 0) return null;
+  const all = (pick: (g: GpuReading) => number | undefined) => r.gpus.map(pick).filter((v): v is number => v !== undefined);
+  const watts = all((g) => g.watts);
+  const temps = all((g) => g.tempC);
+  const clocks = all((g) => g.clockMhz);
+  if (watts.length + temps.length + clocks.length === 0) return null;
+  return {
+    // A total over some of the cards is not the total.
+    watts: watts.length === r.gpus.length ? watts.reduce((a, b) => a + b, 0) : null,
+    tempC: temps.length > 0 ? Math.max(...temps) : null,
+    clockMhz: clocks.length > 0 ? Math.min(...clocks) : null,
+    hot: r.gpus.some((g) => g.hot),
+  };
 }
 
 const KB = 1024;
@@ -104,8 +191,8 @@ function parseLinux(lines: string[]): MemoryReading | null {
       kb[mem[1]!] = Number(mem[2]);
       continue;
     }
-    const gpu = /^GPU:\s*(\d+)\s*,\s*(\d+)\s*$/.exec(line);
-    if (gpu) gpus.push({ usedBytes: Number(gpu[1]) * MIB, totalBytes: Number(gpu[2]) * MIB });
+    const gpu = parseGpuLine(line);
+    if (gpu) gpus.push(gpu);
   }
   const total = kb.MemTotal;
   const available = kb.MemAvailable;
@@ -133,6 +220,7 @@ function parseDarwin(lines: string[]): MemoryReading | null {
   let wired: number | null = null;
   let compressor: number | null = null;
   let swap: number | null = null;
+  let macGpu: MemoryReading["macGpu"] | null = null;
   for (const line of lines) {
     let m: RegExpExecArray | null;
     if ((m = /^MemSize:\s*(\d+)/.exec(line))) total = Number(m[1]);
@@ -141,11 +229,12 @@ function parseDarwin(lines: string[]): MemoryReading | null {
     else if ((m = /^Pages wired down:\s+(\d+)\.?/.exec(line))) wired = wholeNumber(m[1]);
     else if ((m = /^Pages occupied by compressor:\s+(\d+)\.?/.exec(line))) compressor = wholeNumber(m[1]);
     else if ((m = /^Swap:.*\bused = (\S+)/.exec(line))) swap = sizeWithSuffix(m[1]!);
+    else if (line.startsWith("MACMON:")) macGpu = parseMacmon(line);
   }
   if (total === null || total <= 0 || page === null || active === null || wired === null || compressor === null) return null;
   const used = (active + wired + compressor) * page;
   if (used > total * 1.05) return null;
-  return { os: "darwin", hostTotalBytes: total, hostUsedBytes: Math.min(used, total), swapUsedBytes: swap, gpus: [] };
+  return { os: "darwin", hostTotalBytes: total, hostUsedBytes: Math.min(used, total), swapUsedBytes: swap, gpus: [], ...(macGpu ? { macGpu } : {}) };
 }
 
 /**
@@ -198,6 +287,15 @@ export interface MemoryPeak {
   /** How many cards that is. */
   gpus: number;
   swapPeakGb: number | null;
+  /** What the GPUs drew, every card together, averaged and at most. Absent where the machine does not say. Not the whole machine's draw. */
+  gpuWattsAvg?: number;
+  gpuWattsPeak?: number;
+  /** The hottest any card got. */
+  gpuTempPeakC?: number;
+  /** Samples in which the driver said heat was holding a card's clock down. Absent where the driver does not say. */
+  slowedSamples?: number;
+  /** How many samples the power average is over. */
+  wattsSamples?: number;
 }
 
 const gb = (bytes: number): number => Math.round((bytes / BYTES_PER_GB) * 100) / 100;
@@ -208,6 +306,10 @@ export function peakOf(readings: MemoryReading[]): MemoryPeak | null {
   const swaps = readings.map((r) => r.swapUsedBytes).filter((v): v is number => v !== null);
   const gpuUsed = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + g.usedBytes, 0);
   const gpuTotal = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + g.totalBytes, 0);
+  const heat = readings.map(heatOf).filter((h): h is Heat => h !== null);
+  const watts = heat.map((h) => h.watts).filter((v): v is number => v !== null);
+  const temps = heat.map((h) => h.tempC).filter((v): v is number => v !== null);
+  const saysWhy = readings.some((r) => r.gpus.some((g) => g.hot !== undefined));
   return {
     samples: readings.length,
     hostPeakGb: gb(Math.max(...readings.map((r) => r.hostUsedBytes))),
@@ -216,6 +318,9 @@ export function peakOf(readings: MemoryReading[]): MemoryPeak | null {
     gpuTotalGb: withGpu.length > 0 ? gb(Math.max(...withGpu.map(gpuTotal))) : null,
     gpus: withGpu.length > 0 ? Math.max(...withGpu.map((r) => r.gpus.length)) : 0,
     swapPeakGb: swaps.length > 0 ? gb(Math.max(...swaps)) : null,
+    ...(watts.length > 0 ? { gpuWattsAvg: Math.round(watts.reduce((a, b) => a + b, 0) / watts.length), gpuWattsPeak: Math.round(Math.max(...watts)), wattsSamples: watts.length } : {}),
+    ...(temps.length > 0 ? { gpuTempPeakC: Math.round(Math.max(...temps)) } : {}),
+    ...(saysWhy ? { slowedSamples: heat.filter((h) => h.hot).length } : {}),
   };
 }
 
@@ -223,6 +328,10 @@ export function peakOf(readings: MemoryReading[]): MemoryPeak | null {
 export function mergePeaks(peaks: (MemoryPeak | null | undefined)[]): MemoryPeak | null {
   const real = peaks.filter((p): p is MemoryPeak => !!p);
   if (real.length === 0) return null;
+  const powered = real.filter((p) => p.gpuWattsAvg !== undefined && p.wattsSamples);
+  const wattsSamples = powered.reduce((sum, p) => sum + p.wattsSamples!, 0);
+  const temps = real.map((p) => p.gpuTempPeakC).filter((v): v is number => v !== undefined);
+  const slowed = real.map((p) => p.slowedSamples).filter((v): v is number => v !== undefined);
   const maxOf = (pick: (p: MemoryPeak) => number | null): number | null => {
     const values = real.map(pick).filter((v): v is number => v !== null);
     return values.length > 0 ? Math.max(...values) : null;
@@ -235,6 +344,11 @@ export function mergePeaks(peaks: (MemoryPeak | null | undefined)[]): MemoryPeak
     gpuTotalGb: maxOf((p) => p.gpuTotalGb),
     gpus: Math.max(...real.map((p) => p.gpus)),
     swapPeakGb: maxOf((p) => p.swapPeakGb),
+    ...(wattsSamples > 0
+      ? { gpuWattsAvg: Math.round(powered.reduce((sum, p) => sum + p.gpuWattsAvg! * p.wattsSamples!, 0) / wattsSamples), gpuWattsPeak: Math.max(...powered.map((p) => p.gpuWattsPeak!)), wattsSamples }
+      : {}),
+    ...(temps.length > 0 ? { gpuTempPeakC: Math.max(...temps) } : {}),
+    ...(slowed.length > 0 ? { slowedSamples: slowed.reduce((a, b) => a + b, 0) } : {}),
   };
 }
 
@@ -251,6 +365,9 @@ export function peakText(p: MemoryPeak): string {
     parts.push(`GPU ${usedOf(p.gpuPeakGb, p.gpuTotalGb)}${p.gpus > 1 ? ` over ${p.gpus} cards` : ""}`);
   }
   if (p.swapPeakGb !== null && p.swapPeakGb >= 0.1) parts.push(`swap ${p.swapPeakGb.toFixed(1)} GB`);
+  if (p.gpuWattsAvg !== undefined) parts.push(`GPU power ${p.gpuWattsAvg} W on average, ${p.gpuWattsPeak} W at most`);
+  if (p.gpuTempPeakC !== undefined) parts.push(`${p.gpuTempPeakC} C at the hottest`);
+  if (p.slowedSamples) parts.push(`slowed by heat in ${p.slowedSamples} of ${p.samples} samples`);
   return parts.join(", ");
 }
 
@@ -390,6 +507,11 @@ export class MemoryWatch {
       out[laneId] = peakOf(window);
     }
     return out;
+  }
+
+  /** One machine's samples since the mark, with when each arrived (seconds after the mark). */
+  readingsSince(laneId: string, mark: number): { atSec: number; reading: MemoryReading }[] {
+    return (this.#samples.get(laneId) ?? []).filter((s) => s.at >= mark).map((s) => ({ atSec: (s.at - mark) / 1000, reading: s.reading }));
   }
 
   /** Stops every loop. Safe to call twice. */

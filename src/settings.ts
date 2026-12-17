@@ -17,8 +17,8 @@ export const REPLY_LENGTHS = [512, 1024, 2048, 4096, 8192];
 const MIN_REPLY = 64;
 const MAX_REPLY = 32768;
 
-/** auto: leave the model alone. low: ask for the least reasoning it offers. off: ask it not to think. */
-export type Thinking = "auto" | "low" | "off";
+/** auto: leave the model alone. low: ask for the least reasoning it offers. high: ask for the most. off: ask it not to think. */
+export type Thinking = "auto" | "low" | "high" | "off";
 
 /** The temperature buttons. 0 is greedy decoding, the fair default for a speed race. */
 export const TEMPERATURES = [0, 0.6, 0.7, 1.0];
@@ -84,8 +84,8 @@ export function parseSettings(body: unknown): { ok: true; change: SettingsChange
     change.maxTokens = n;
   }
   if (b.thinking !== undefined) {
-    if (b.thinking !== "auto" && b.thinking !== "low" && b.thinking !== "off") {
-      return { ok: false, error: 'Thinking must be "auto" (leave the model as it is), "low" or "off".' };
+    if (b.thinking !== "auto" && b.thinking !== "low" && b.thinking !== "high" && b.thinking !== "off") {
+      return { ok: false, error: 'Thinking must be "auto" (leave the model as it is), "low", "high" or "off".' };
     }
     change.thinking = b.thinking;
   }
@@ -116,6 +116,13 @@ export function parseSettings(body: unknown): { ok: true; change: SettingsChange
   return { ok: true, change };
 }
 
+/** What each setting asks a chat template for. High also says "think", for a server whose default is not to. */
+const THINKING_KWARGS = {
+  off: { enable_thinking: false },
+  low: { reasoning_effort: "low" },
+  high: { enable_thinking: true, reasoning_effort: "high" },
+} as const;
+
 /**
  * The request fields for one machine. With thinking off, every machine is sent the
  * same switch; a field the machine's own `extraBody` already sets for itself wins.
@@ -125,20 +132,29 @@ export function extraBodyFor(
   thinking: Thinking | undefined,
   engine?: string | null,
 ): Record<string, unknown> | undefined {
-  if (thinking !== "off" && thinking !== "low") return lane.extraBody;
+  if (thinking !== "off" && thinking !== "low" && thinking !== "high") return lane.extraBody;
   const own = lane.extraBody ?? {};
   // Ollama's and Strata's OpenAI-compatible endpoints take a plain `reasoning_effort` ("none" turns
   // thinking off) and do not read chat_template_kwargs. A machine's own extraBody still wins.
   if (engine && /ollama|strata/i.test(engine)) {
-    return { reasoning_effort: thinking === "off" ? "none" : "low", ...own };
+    return { reasoning_effort: thinking === "off" ? "none" : thinking, ...own };
   }
   const kwargs = typeof own.chat_template_kwargs === "object" && own.chat_template_kwargs !== null
     ? (own.chat_template_kwargs as Record<string, unknown>)
     : {};
   return {
     ...own,
-    chat_template_kwargs: { ...(thinking === "off" ? { enable_thinking: false } : { reasoning_effort: "low" }), ...kwargs },
+    chat_template_kwargs: { ...THINKING_KWARGS[thinking], ...kwargs },
   };
+}
+
+/**
+ * The request field that keeps a model writing to the reply limit. vLLM, SGLang and llama.cpp read `ignore_eos`;
+ * KoboldCpp has its own name for it. A server that knows neither usually ignores it, so whether the replies really
+ * were that long is checked afterwards, never assumed.
+ */
+export function fixedLengthBody(engine?: string | null): Record<string, unknown> {
+  return engine && /kobold/i.test(engine) ? { ban_eos_token: true } : { ignore_eos: true };
 }
 
 /** Validates the changed config and, if a path is given, writes it beside the real file and moves it into place. */

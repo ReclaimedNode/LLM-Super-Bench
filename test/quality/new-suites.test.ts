@@ -348,7 +348,7 @@ describe("Terminal-Bench through Harbor", () => {
       expect(file.benchmark.questions).toBe(2);
       expect(file.machines[0]!.result.score.promptStrict).toBe(0.5);
       const table = formatTable(file).split("\n");
-      expect(table[0]).toStartWith("MACHINE  TASKS PASSED  NO REPLY");
+      expect(table[0]).toStartWith("MACHINE  TASKS PASSED  95% RANGE  NO REPLY");
       expect(table[1]!.indexOf("50.0%")).toBe(table[0]!.indexOf("TASKS PASSED"));
       expect(table[1]!.indexOf("0  ")).toBe(table[0]!.indexOf("NO REPLY"));
       expect(file.options).toMatchObject({ harness: "Harbor", dataset: "terminal-bench@2.0", agent: "mini-swe-agent", "medianAgentSec:lane-0": 120 });

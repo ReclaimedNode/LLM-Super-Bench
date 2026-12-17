@@ -33,6 +33,7 @@ const el = {
   sweepSizes: document.getElementById("sweep-sizes"),
   sweepStreams: document.getElementById("sweep-streams"),
   sweepRepeats: document.getElementById("sweep-repeats"),
+  sweepTexts: document.getElementById("sweep-texts"),
   sweepNote: document.getElementById("sweep-note"),
   sweepStart: document.getElementById("sweep-start"),
   resultsBar: document.getElementById("resultsbar"),
@@ -88,6 +89,17 @@ let sweepRepeatButtons = [];
 let sweepWarmupButton = null;
 let sweepMemoryButton = null;
 let sweepMemory = false;
+let sweepTextButtons = [];
+let sweepFixedButton = null;
+let sweepFixed = false;
+const sweepTexts = new Set(["prose"]);
+const SWEEP_TEXTS = [
+  ["prose", "PROSE", "a summary of the prompt text: the ordinary race"],
+  ["code", "CODE", "unit tests for TypeScript code"],
+  ["json", "JSON", "order records turned into a JSON array"],
+  ["rewrite", "REWRITE", "the prompt text copied out with one small change, the easiest text to guess ahead"],
+];
+const SWEEP_TEXT_IDS = SWEEP_TEXTS.map(([id]) => id);
 const sweepSizes = new Set();
 const sweepStreams = new Set([1]);
 let sweepWarmup = true;
@@ -98,9 +110,10 @@ let sweepStreamOptions = [1];
 function choiceButtons() {
   return [
     ...machineButtons, ...presetButtons, ...streamButtons, ...replyButtons, ...thinkingButtons, ...temperatureButtons,
-    ...sweepSizeButtons, ...sweepStreamButtons, ...sweepRepeatButtons,
+    ...sweepSizeButtons, ...sweepStreamButtons, ...sweepRepeatButtons, ...sweepTextButtons,
     ...(sweepWarmupButton ? [sweepWarmupButton] : []),
     ...(sweepMemoryButton ? [sweepMemoryButton] : []),
+    ...(sweepFixedButton ? [sweepFixedButton] : []),
   ];
 }
 
@@ -499,8 +512,8 @@ function buildSweepRepeats() {
   // Memory sampling rides there too. Off by default: it needs ssh from this server to each machine.
   const memory = document.createElement("button");
   memory.type = "button";
-  memory.textContent = "MEMORY";
-  memory.title = "sample each machine's host and GPU memory once a second while the races run, over ssh from this server, and add the peaks to the table. A machine that cannot be reached is left blank and the sweep still runs";
+  memory.textContent = "MEMORY + POWER";
+  memory.title = "sample each machine's host and GPU memory, GPU power and temperature once a second while the races run, over ssh from this server, and add the peaks to the table. A machine that cannot be reached is left blank and the sweep still runs";
   memory.setAttribute("aria-pressed", String(sweepMemory));
   memory.addEventListener("click", () => {
     if (racing) return;
@@ -509,12 +522,31 @@ function buildSweepRepeats() {
   });
   sweepMemoryButton = memory;
   el.sweepRepeats.append(memory);
+
+  const fixed = document.createElement("button");
+  fixed.type = "button";
+  fixed.textContent = "FIXED LENGTH";
+  fixed.title = "ask every server to write to the reply limit even when the model would stop sooner, so every speed comes from replies of the same length. Works with vLLM, SGLang and llama.cpp; the table says when a server did not do it";
+  fixed.setAttribute("aria-pressed", String(sweepFixed));
+  fixed.addEventListener("click", () => {
+    if (racing) return;
+    sweepFixed = !sweepFixed;
+    fixed.setAttribute("aria-pressed", String(sweepFixed));
+  });
+  sweepFixedButton = fixed;
+  el.sweepRepeats.append(fixed);
+
+  sweepTextButtons = toggleButtons(
+    el.sweepTexts, SWEEP_TEXT_IDS, sweepTexts,
+    (id) => SWEEP_TEXTS.find(([t]) => t === id)[1], (id) => SWEEP_TEXTS.find(([t]) => t === id)[2],
+    updateSweepNote,
+  );
 }
 
 const SWEEP_MAX_RUNS = 60;
 
 function sweepRunCount() {
-  return sweepSizes.size * sweepStreams.size * sweepRepeats;
+  return sweepSizes.size * sweepStreams.size * sweepRepeats * sweepTexts.size;
 }
 
 function updateSweepNote() {
@@ -522,7 +554,7 @@ function updateSweepNote() {
   const where = mode === "head" ? "head to head" : "on the machine picked above";
   el.sweepNote.textContent = runs > SWEEP_MAX_RUNS
     ? `${runs} races is more than a sweep runs (${SWEEP_MAX_RUNS}). Take something out.`
-    : `${sweepSizes.size} size${sweepSizes.size === 1 ? "" : "s"} × ${sweepStreams.size} stream count${sweepStreams.size === 1 ? "" : "s"} × ${sweepRepeats} = ${runs} races, run one after another ${where}. ` +
+    : `${sweepSizes.size} size${sweepSizes.size === 1 ? "" : "s"} × ${sweepStreams.size} stream count${sweepStreams.size === 1 ? "" : "s"} × ${sweepRepeats}${sweepTexts.size > 1 ? ` × ${sweepTexts.size} kinds of text` : ""} = ${runs} races, run one after another ${where}. ` +
       `Big prompts at many streams take a long time; each race is also logged.`;
   el.sweepStart.disabled = racing || runs === 0 || runs > SWEEP_MAX_RUNS;
 }
@@ -570,7 +602,9 @@ function paintSettings() {
     ? "Every machine is asked not to think. A model whose template ignores this still will."
     : currentThinking === "low"
       ? "Every machine is asked for the least reasoning it offers (reasoning_effort low). A model without that setting ignores it."
-      : "The model is left as it is. A thinking model can use its whole reply thinking.";
+      : currentThinking === "high"
+        ? "Every machine is asked to think as much as it can (reasoning_effort high). Raise REPLY LENGTH so it has room to answer."
+        : "The model is left as it is. A thinking model can use its whole reply thinking.";
   for (const b of temperatureButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.temperature) === currentSampling.temperature));
   const extra = [
     currentSampling.topP !== null ? `top_p ${currentSampling.topP}` : null,
@@ -620,6 +654,7 @@ function buildSettings(config) {
   thinkingButtons = mk(el.thinkingSwitch, [
     { label: "AUTO", title: "leave the model as it is", thinking: "auto", change: { thinking: "auto" } },
     { label: "LOW", title: "ask every machine for the least reasoning (reasoning_effort low)", thinking: "low", change: { thinking: "low" } },
+    { label: "HIGH", title: "ask every machine for the most reasoning (reasoning_effort high)", thinking: "high", change: { thinking: "high" } },
     { label: "OFF", title: "ask every machine not to think", thinking: "off", change: { thinking: "off" } },
   ]);
   // The config's own temperature gets a button too, so a value set there is always shown.
@@ -1161,7 +1196,7 @@ function onEvent(event) {
     case "sweep-progress":
       el.sweepStart.textContent = `SWEEP ${event.index}/${event.total}`;
       logLine(
-        `Sweep ${event.index} of ${event.total} - ${event.preset}, ${event.concurrency} stream${event.concurrency === 1 ? "" : "s"} per machine, run ${event.repeat} of ${event.repeats}.`,
+        `Sweep ${event.index} of ${event.total} - ${event.preset}${event.text ? ` ${event.text}` : ""}, ${event.concurrency} stream${event.concurrency === 1 ? "" : "s"} per machine, run ${event.repeat} of ${event.repeats}.`,
       );
       break;
 
@@ -1354,6 +1389,8 @@ async function startSweep() {
         repeats: sweepRepeats,
         warmup: sweepWarmup,
         memory: sweepMemory,
+        texts: SWEEP_TEXT_IDS.filter((t) => sweepTexts.has(t)),
+        fixedLength: sweepFixed,
       }),
     });
 
@@ -1392,7 +1429,13 @@ function memoryCell(m) {
   if (!m) return "--";
   const part = (used, total) => `${used.toFixed(1)}/${total.toFixed(0)} GB`;
   const host = `host ${part(m.hostPeakGb, m.hostTotalGb)}`;
-  return m.gpuPeakGb === null || m.gpuPeakGb === undefined ? host : `${host} · GPU ${part(m.gpuPeakGb, m.gpuTotalGb)}`;
+  return [
+    host,
+    m.gpuPeakGb === null || m.gpuPeakGb === undefined ? null : `GPU ${part(m.gpuPeakGb, m.gpuTotalGb)}`,
+    m.gpuWattsAvg === undefined ? null : `${m.gpuWattsAvg} W avg`,
+    m.gpuTempPeakC === undefined ? null : `${m.gpuTempPeakC} C`,
+    m.slowedSamples ? "slowed by heat" : null,
+  ].filter(Boolean).join(" · ");
 }
 
 /** One sentence per machine and prompt size: the most streams it carried cleanly, and what stopped the climb. */
@@ -1413,7 +1456,7 @@ function renderSweepTable(rows) {
   // The memory column is drawn only when memory was sampled, so an ordinary sweep's table is what it always was.
   const withMemory = rows.some((r) => r.memory);
   const head = document.createElement("tr");
-  for (const name of withMemory ? [...SWEEP_COLUMNS, "PEAK MEMORY"] : SWEEP_COLUMNS) {
+  for (const name of withMemory ? [...SWEEP_COLUMNS, "PEAK MEMORY AND POWER"] : SWEEP_COLUMNS) {
     const th = document.createElement("th");
     th.textContent = name;
     head.append(th);
@@ -1423,7 +1466,7 @@ function renderSweepTable(rows) {
   for (const r of rows) {
     const unit = r.speedUnit === "tokens/sec" ? "tok/s" : "chunks/s";
     const cells = [
-      r.preset,
+      r.text ? `${r.preset} ${r.text}` : r.preset,
       String(r.concurrency),
       r.label,
       spreadText(r.firstWordSec, 2),
@@ -1432,7 +1475,7 @@ function renderSweepTable(rows) {
       r.throughput ? `${spreadText(r.throughput, 1)} ${unit}` : "--",
       r.promptSpeed ? Math.round(r.promptSpeed.median).toLocaleString("en-US") : "--",
       spreadText(r.totalSec, 1),
-      r.failedStreams > 0 ? `${r.finished}/${r.repeats} (${r.failedStreams} stream${r.failedStreams === 1 ? "" : "s"} failed)` : `${r.finished}/${r.repeats}`,
+      r.failedStreams > 0 ? `${r.finished}/${r.repeats} (${r.failedStreams} stream${r.failedStreams === 1 ? "" : "s"} failed)` : `${r.finished}/${r.repeats}${r.endedEarly ? ` (${r.endedEarly} short of the fixed length)` : ""}`,
       ...(withMemory ? [memoryCell(r.memory)] : []),
     ];
     const tr = document.createElement("tr");

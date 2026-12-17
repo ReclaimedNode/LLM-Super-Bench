@@ -34,16 +34,20 @@
           <button class="btn" id="add-saved" type="button">ADD SAVED RUN</button>
         </div>
         <p class="note bad" id="version-note"></p>
-        <p class="note">A run file holds the numbers and how each machine was set up. It has no addresses or host names, so it is safe to send to someone. Add their file here to draw their machines beside yours.</p>
+        <p class="note">Races, sweeps, answer-quality runs and the other tests all load here. A file holds the numbers and how each machine was set up (a quality file also holds the start of each answer). It has no addresses or host names, so it is safe to send to someone. Add their file here to draw their machines beside yours.</p>
         <p class="note bad" id="problem" role="alert"></p>
       </section>
 
       <section class="panel" id="picker" hidden>
         <div class="control"><span class="control-name" id="size-name">PROMPT SIZE</span><div class="choices" id="size" role="group" aria-labelledby="size-name"></div></div>
         <div class="control"><span class="control-name" id="streams-name">STREAMS PER MACHINE</span><div class="choices" id="streams" role="group" aria-labelledby="streams-name"></div></div>
+        <div class="control" id="text-row" hidden><span class="control-name" id="text-name">KIND OF TEXT</span><div class="choices" id="text" role="group" aria-labelledby="text-name"></div></div>
       </section>
 
       <section id="charts"></section>
+
+      <!-- Answer-quality scores and the single-purpose tests, when one of their files is loaded. -->
+      <section id="more"></section>
 
       <section class="panel" id="sustained-panel" hidden>
         <h2>SUSTAINED STREAMS</h2>

@@ -11,6 +11,7 @@ import type { PromptResult, Score } from "./ifeval.ts";
 import { readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import type { AskExtras, Question } from "./suite.ts";
+import { median } from "../timing.ts";
 import type { LaneConfig } from "../types.ts";
 
 export interface Answer {
@@ -20,6 +21,9 @@ export interface Answer {
   /** The model hit the reply limit before it finished. */
   truncated: boolean;
   error: string | null;
+  /** The server's own counts of what it wrote (thinking included) and read. Absent when it did not say. */
+  completionTokens?: number;
+  promptTokens?: number;
 }
 
 export interface AskOptions {
@@ -42,7 +46,16 @@ function readReply(body: unknown): Answer {
     thinkingOnly: content.trim() === "" && thinking !== undefined,
     truncated: choice?.finish_reason === "length",
     error: null,
+    ...tokenCounts(body),
   };
+}
+
+function tokenCounts(body: unknown): { completionTokens?: number; promptTokens?: number } {
+  const usage = (body as { usage?: Record<string, unknown> | null })?.usage;
+  const count = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const out = count(usage?.completion_tokens);
+  const read = count(usage?.prompt_tokens);
+  return { ...(out !== null ? { completionTokens: out } : {}), ...(read !== null ? { promptTokens: read } : {}) };
 }
 
 const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp" };
@@ -110,6 +123,25 @@ export interface QuestionOutcome extends PromptResult {
   error: string | null;
   /** The start of what the model wrote, so a failed answer can be looked at. */
   response: string;
+  /** Tokens written for this question, thinking included. null when the server did not count every reply; absent in older files. */
+  tokens?: number | null;
+  /** Seconds from asking to the whole answer, every step added. With several questions at once it includes sharing the machine. */
+  sec?: number;
+}
+
+/** What the answers cost. Kept apart from the score: a better score can be a dearer one. */
+export interface QualityCost {
+  /** Seconds this machine had at least one question in hand. Grading and waiting between questions are not in it. */
+  busySec: number;
+  /** Questions asked at once, which the seconds depend on. */
+  streams: number;
+  /** Every token written, thinking included. null unless every answer was counted: part of a sum is not the cost. */
+  tokens: number | null;
+  /** The middle answer's length. */
+  medianTokens: number | null;
+  /** Tokens and seconds for the whole run, divided by the answers that were right. Wrong answers cost too. null when none was right. */
+  tokensPerRight: number | null;
+  secPerRight: number | null;
 }
 
 export interface MachineQuality {
@@ -127,6 +159,8 @@ export interface MachineQuality {
   approximateRules: number;
   byRule: Record<string, { total: number; strict: number }>;
   outcomes: QuestionOutcome[];
+  /** Absent in files from before it was measured, and for tests run by another harness. */
+  cost?: QualityCost;
 }
 
 export interface RunQualityOptions {
@@ -139,6 +173,13 @@ export interface RunQualityOptions {
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
   onProgress?: (laneId: string, done: number, total: number) => void;
+  /** Answers from an earlier, unfinished run of the same questions, by machine and question number. They are not asked again. */
+  done?: Map<string, Map<number, QuestionOutcome>>;
+  /** Seconds each machine had already spent in that run. */
+  earlierBusySec?: Record<string, number>;
+  /** Called as each new answer is scored, with the machine's busy seconds so far in this run. */
+  onOutcome?: (laneId: string, index: number, outcome: QuestionOutcome, busySec: number) => void;
+  now?: () => number;
 }
 
 const KEEP_CHARS = 3000;
@@ -147,37 +188,83 @@ export async function runQuality(o: RunQualityOptions): Promise<MachineQuality[]
   return Promise.all(
     o.lanes.map(async ({ laneId, lane, extraBody }) => {
       const outcomes: (QuestionOutcome | undefined)[] = new Array(o.questions.length);
+      for (const [i, outcome] of o.done?.get(laneId) ?? []) if (i < outcomes.length) outcomes[i] = outcome;
       let next = 0;
-      let done = 0;
+      let done = outcomes.filter((x) => x !== undefined).length;
+      // Busy time is the time with a request in flight, so several at once are not counted twice and a
+      // judge or a sandbox working on an answer is not charged to the machine.
+      const now = o.now ?? (() => performance.now());
+      let inFlight = 0;
+      let busySince = 0;
+      let busyMs = 0;
+      const busySec = () => (busyMs + (inFlight > 0 ? now() - busySince : 0)) / 1000;
+      const timedAsk = async (prompt: string, opts: AskOptions, extras: AskExtras | undefined, cost: { sec: number; tokens: number | null }) => {
+        if (inFlight++ === 0) busySince = now();
+        const from = now();
+        try {
+          const a = await ask(lane, prompt, opts, extras);
+          cost.tokens = cost.tokens === null || (a.error === null && a.completionTokens === undefined) ? null : cost.tokens + (a.completionTokens ?? 0);
+          return a;
+        } finally {
+          cost.sec += (now() - from) / 1000;
+          if (--inFlight === 0) busyMs += now() - busySince;
+        }
+      };
       const worker = async () => {
         while (next < o.questions.length && !o.signal?.aborted) {
           const i = next++;
+          if (outcomes[i] !== undefined) continue;
           const q = o.questions[i]!;
+          const cost: { sec: number; tokens: number | null } = { sec: 0, tokens: 0 };
           const opts: AskOptions = { maxTokens: o.maxTokens, extraBody, timeoutMs: o.timeoutMs, fetchImpl: o.fetchImpl, signal: o.signal };
           let answer: Answer;
           let checked: PromptResult;
           if (q.solve) {
-            ({ result: checked, answer } = await q.solve((prompt, extras) => ask(lane, prompt, opts, extras)));
+            ({ result: checked, answer } = await q.solve((prompt, extras) => timedAsk(prompt, opts, extras, cost)));
           } else {
-            answer = await ask(lane, q.prompt, opts, { system: q.system, images: q.images });
+            answer = await timedAsk(q.prompt, opts, { system: q.system, images: q.images }, cost);
             // An answer that never came is not graded: no code is run and no judge is asked about nothing.
             checked = q.grade && answer.error === null && answer.text.trim() !== "" ? await q.grade(answer.text) : q.check(answer.text);
           }
-          outcomes[i] = {
+          // Stopped while this one was being answered: it was cut off, not wrong, so it is left for the resume.
+          if (o.signal?.aborted) return;
+          const outcome: QuestionOutcome = {
             ...checked,
             truncated: answer.truncated,
             thinkingOnly: answer.thinkingOnly,
             error: answer.error,
             response: answer.text.slice(0, KEEP_CHARS),
+            tokens: cost.tokens,
+            sec: Math.round(cost.sec * 1000) / 1000,
           };
+          outcomes[i] = outcome;
+          o.onOutcome?.(laneId, i, outcome, busySec());
           o.onProgress?.(laneId, ++done, o.questions.length);
         }
       };
       await Promise.all(Array.from({ length: Math.max(1, o.streams) }, worker));
       const finished = outcomes.filter((x): x is QuestionOutcome => x !== undefined);
-      return summarize(laneId, o.questions.length, finished);
+      const cost = costOf(finished, busySec() + (o.earlierBusySec?.[laneId] ?? 0), Math.max(1, o.streams));
+      return { ...summarize(laneId, o.questions.length, finished), ...(cost ? { cost } : {}) };
     }),
   );
+}
+
+/** What a machine's answers cost. Null when there are none. */
+export function costOf(outcomes: QuestionOutcome[], busySec: number, streams: number): QualityCost | null {
+  if (outcomes.length === 0) return null;
+  const right = outcomes.filter((x) => x.strict).length;
+  const answered = outcomes.filter((x) => x.error === null);
+  const counted = answered.length > 0 && answered.every((x) => typeof x.tokens === "number");
+  const tokens = counted ? outcomes.reduce((sum, x) => sum + (x.tokens ?? 0), 0) : null;
+  return {
+    busySec: Math.round(busySec * 1000) / 1000,
+    streams,
+    tokens,
+    medianTokens: counted ? median(answered.map((x) => x.tokens as number)) : null,
+    tokensPerRight: tokens !== null && right > 0 ? tokens / right : null,
+    secPerRight: right > 0 ? busySec / right : null,
+  };
 }
 
 export function summarize(laneId: string, asked: number, outcomes: QuestionOutcome[]): MachineQuality {

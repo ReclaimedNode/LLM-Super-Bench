@@ -33,7 +33,7 @@ h2 { margin: 0 0 8px; font-family: var(--font-head); font-size: 0.95rem; letter-
 .group { margin-top: 6px; }
 .group h2 { margin: 18px 0 4px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 16px; }
-figure { margin: 0; display: grid; gap: 6px; justify-items: start; }
+figure { margin: 0; display: grid; gap: 6px; justify-items: start; align-content: start; }
 figure svg { max-width: 100%; height: auto; }
 .fig-actions { display: flex; gap: 8px; }
 .fig-actions button { font-size: 0.72rem; padding: 0.3em 0.7em; }
@@ -44,3 +44,9 @@ th { font-family: var(--font-head); font-size: 0.72rem; letter-spacing: 0.08em; 
 
 select { font: inherit; color: var(--ink); background: var(--bg); border: 2px solid var(--edge); padding: 0.45em 0.7em; max-width: 100%; }
 label.control-name { align-self: center; }
+
+#more { display: grid; gap: 16px; }
+#more .panel { margin-top: 16px; }
+#more summary { cursor: pointer; font-family: var(--font-head); font-weight: 700; font-size: 0.95rem; letter-spacing: 0.08em; }
+.findings { margin: 8px 0 16px; padding-left: 20px; max-width: 110ch; }
+.findings li { margin: 6px 0; }

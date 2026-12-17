@@ -28,6 +28,11 @@
     "quality:fetch": "bun run src/quality/fetch.ts",
     "update": "bun run src/updatecli.ts",
     "tbench": "bun run src/quality/tbench.ts",
-    "tooleval": "bun run src/quality/tooleval.ts"
+    "tooleval": "bun run src/quality/tooleval.ts",
+    "agent": "bun run src/tests/agent.ts",
+    "load": "bun run src/tests/load.ts",
+    "jsontest": "bun run src/tests/json.ts",
+    "router": "bun run src/tests/router.ts",
+    "soak": "bun run src/tests/soak.ts"
   }
 }
