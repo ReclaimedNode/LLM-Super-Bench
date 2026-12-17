@@ -16,6 +16,7 @@
   sweep panel. `bun run report` keeps them apart from ordinary races.
 - **GPU power and temperature** beside memory, from `nvidia-smi`, or macmon on a Mac that has it. New columns go at the
   end of both CSVs.
+- **README**: a table of what the tool can test and where each part is described, and a list of the files in `results/`.
 - **`scripts/head-to-head.sh` on macOS's own bash 3.2**: without `MACHINES` set it opened an empty list, which that
   version refuses. New parts, run only when named: `text`, `agent`, `load`, `json`, `soak`.
 

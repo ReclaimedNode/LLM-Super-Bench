@@ -12,6 +12,26 @@ instant. Watch the replies stream side by side. Get an honest scoreboard.
 It is both the measuring instrument and the on-camera graphic, so the rule throughout is that
 no number appears under a name it has not earned.
 
+## What it can test
+
+| Question | How | Details |
+|---|---|---|
+| Which machine answers sooner and writes faster? | The race page: `bun run race` | [Choosing what to race](#choosing-what-to-race) |
+| How does that change with prompt size and streams? | **SWEEP** on the page, or `bun run sweep` | [Sweep](#sweep-many-races-one-table) |
+| How much does speculative decoding (MTP) help on prose, code, JSON or a copy? | `bun run sweep --text prose,code,json,rewrite --fixed-length` | [Kinds of text](#kinds-of-text-and-speculative-decoding) |
+| How much memory and GPU power does it use, and how hot does it get? | **MEMORY + POWER** in a sweep, or `--memory` | [Memory, power and heat](#memory-power-and-heat-during-a-sweep) |
+| Are the answers right, how sure is the score, and what did they cost? | `bun run quality` | [Quality](#are-the-answers-right-bun-run-quality) |
+| Is more thinking worth it? | `bun run quality --thinking off,low,high` | [Quality](#are-the-answers-right-bun-run-quality) |
+| Can it call tools, or do real work in a terminal? | `bun run tooleval`, `bun run tbench` | [Tools](#calling-tools-bun-run-tooleval), [terminal](#agent-work-in-a-terminal-bun-run-tbench) |
+| How long does an agent wait on each turn, and does the prompt cache work? | `bun run agent` | [Single-purpose tests](#single-purpose-tests) |
+| How bad are the slowest waits when requests arrive at random? | `bun run load` | [Single-purpose tests](#single-purpose-tests) |
+| Can a program read its JSON? | `bun run jsontest` | [Single-purpose tests](#single-purpose-tests) |
+| What does a router such as LiteLLM add? | `bun run router` | [Single-purpose tests](#single-purpose-tests) |
+| Does it slow down once it is hot? | `bun run soak` | [Single-purpose tests](#single-purpose-tests) |
+
+Everything is saved in `results/` and loads on the results page. `scripts/head-to-head.sh` runs a whole set
+[in one command](#a-second-set-of-machines-and-a-full-head-to-head-in-one-command).
+
 ## Run it yourself, from zero
 
 **What you need**
@@ -359,13 +379,15 @@ and machine, the **median** of its runs with the lowest and highest in brackets:
 | ALL STREAMS | every stream together, only with more than one stream |
 | PROMPT TOK/S | prompt tokens ÷ seconds to first word. Blank where that would be a guess: several streams, a thinking model, a cache hit, no usage report, or a prompt under 500 tokens |
 | TOTAL | seconds until everything finished |
-| RUNS | runs finished / runs asked for. A failed run is left out of the medians, not counted as zero. Streams that failed inside a finished run are counted beside it |
-| PEAK MEMORY | only when MEMORY is on: the most host and GPU memory in use over the cell's runs, against the total |
+| RUNS | runs finished / runs asked for. A failed run is left out of the medians, not counted as zero. Streams that failed inside a finished run are counted beside it, and so are runs that fell short of a [fixed length](#fixed-length) |
+| PEAK MEMORY AND POWER | only when MEMORY + POWER is on: the most host and GPU memory in use over the cell's runs against the total, then the GPUs' average watts, the hottest card, and "slowed by heat" when the driver said so |
+
+SIZE also names the [kind of text](#kinds-of-text-and-speculative-decoding) when it is not prose ("4k code").
 
 **WARM-UP** (on by default) runs one short race first and throws it away, so the first measured
 run is not the one that wakes the model up. It is not in the table or in `runs.jsonl`.
 
-A sweep is limited to 60 races, and the server waits 1.5 seconds between races. **DOWNLOAD CSV** saves
+A sweep is limited to 60 races (sizes x stream counts x repeats x kinds of text), and the server waits 1.5 seconds between races. **DOWNLOAD CSV** saves
 the table, and the server also writes it to `results/sweep-<time>.csv`, so a sweep left running
 overnight is there in the morning. Every race in a sweep is also appended to `results/runs.jsonl`
 like any other. Closing the page stops the sweep after the race in progress.
@@ -376,6 +398,8 @@ The same thing over HTTP, without the page:
 curl -N -X POST http://localhost:9500/api/sweep -H 'content-type: application/json' \
   -d '{"presets":["4k","16k"],"concurrencies":[1,2],"repeats":3}'
 ```
+
+It also takes `"lanes"`, `"warmup"`, `"memory"`, `"texts"` (such as `["prose","code"]`) and `"fixedLength"`.
 
 ### Sustained streams
 
@@ -399,9 +423,9 @@ Mac Studio sustained 16 streams at 16k, the most this sweep asked for, so its li
 
 Turn on **MEMORY + POWER** in the sweep panel (or `bun run sweep --memory`) and each machine's memory is sampled once a second
 while the races run. Each row then carries the **peak** over its runs: host memory used and total, GPU memory used and
-total (every card together), and swap. They appear in a PEAK MEMORY column, in the CSV (`host_mem_peak_gb`,
-`host_mem_total_gb`, `gpu_mem_peak_gb`, `gpu_mem_total_gb`, `swap_peak_gb`, `memory_samples`), in the run file, and as
-two charts on the results page. When a stream count fails, the sustained-streams sentence states the memory at that
+total (every card together), and swap. They appear in a PEAK MEMORY AND POWER column, in the CSV (`host_mem_peak_gb`,
+`host_mem_total_gb`, `gpu_mem_peak_gb`, `gpu_mem_total_gb`, `swap_peak_gb`, `memory_samples`, `gpu_watts_avg`, `gpu_watts_peak`, `gpu_temp_peak_c`, `thermal_slowdown_samples`), in
+the run file, and as charts on the results page. When a stream count fails, the sustained-streams sentence states the memory at that
 count beside it.
 
 How it reads them: the computer running this tool opens one ssh connection to each machine for the length of the sweep
@@ -410,7 +434,7 @@ and runs a small read-only loop there. Nothing is installed and nothing is writt
 | Machine | Host memory | GPU memory |
 |---|---|---|
 | Linux | `/proc/meminfo`: MemTotal minus MemAvailable | `nvidia-smi`, summed over the cards. Blank without it |
-| macOS | `vm_stat`: active + wired + compressor pages | Blank: on Apple silicon GPU memory is host memory |
+| macOS | `vm_stat`: active + wired + compressor pages | Blank: on Apple silicon GPU memory is host memory. Power and temperature still come from macmon |
 
 The same samples carry what the GPUs drew (watts, every card together), the hottest card, and on NVIDIA whether the
 driver was holding a clock down for heat. On Linux that comes from `nvidia-smi`. On a Mac it comes from
@@ -544,10 +568,10 @@ THINKING LOW and OFF send each engine the switch it reads: `chat_template_kwargs
 
 When a race or a sweep finishes, a **RESULTS** bar appears under the controls with two buttons:
 
-- **VIEW CHARTS** opens `/results.html` in a new tab. It draws bar charts of the machines side by side (first word, speed, total time, and throughput when there is more than one stream), plus line charts of how each number changes with prompt size and with streams per machine. Pick the prompt size and stream count at the top. Every chart has SAVE SVG and SAVE PNG.
+- **VIEW CHARTS** opens `/results.html` in a new tab. It draws bar charts of the machines side by side (first word, speed, total time, and throughput when there is more than one stream), plus line charts of how each number changes with prompt size and with streams per machine. Pick the prompt size, the stream count and, when the files hold several, the kind of text at the top. Every chart has SAVE SVG and SAVE PNG.
 - **DOWNLOAD DATA** saves the run as a `.json` file (`llm-super-bench-run`). It holds the numbers, the reply length and thinking setting, and each machine's model, quant and server build. It does **not** hold addresses or host names, so it is safe to send to someone.
 
-On the results page, **ADD ANOTHER RUN FILE** loads a file someone else sent and draws their machines beside yours, labelled by file. The results page opened by VIEW CHARTS always starts with this server's latest run (remove it with its ×). To look at someone else's file on its own, press **COMPARE RUN FILES** (under RESULTS, at the top of the race page): it opens `/results.html?compare`, a results tab that starts empty and draws only the files you add (your own saved runs are still offered under SAVED ON THIS SERVER). **DOWNLOAD ALL SHOWN (.csv)** gives one spreadsheet of everything on screen. Run files are checked and cleaned when loaded; nothing in them is run.
+On the results page, **ADD ANOTHER RUN FILE** loads a file someone else sent and draws their machines beside yours, labelled by file. The results page opened by VIEW CHARTS always starts with this server's latest run (remove it with its ×). To look at someone else's file on its own, press **COMPARE RUN FILES** (under RESULTS, at the top of the race page): it opens `/results.html?compare`, a results tab that starts empty and draws only the files you add (your own saved runs are still offered under SAVED ON THIS SERVER). **DOWNLOAD ALL SHOWN (.csv)** gives one spreadsheet of the races and sweeps on screen. Run files are checked and cleaned when loaded; nothing in them is run.
 
 The server keeps the latest finished run in memory (served at `/api/last-run`) and also writes each one to `results/run-<race|sweep>-<time>.json`. Restarting the server clears the in-memory copy; open a saved file from `results/` with ADD ANOTHER RUN FILE.
 
@@ -559,7 +583,7 @@ The original repo's charts were made differently: a small Python script (`script
 - **Answer quality and the single-purpose tests** load here too, with their charts, findings and tables. Quality files of the same test are drawn together, so add two to compare them question by question.
 - **Saved runs.** Everything that finishes is saved in `results/`. The results page lists them under **SAVED ON THIS SERVER**, so you can compare today's run with last week's without finding the file.
 - **Tool version.** Each run file records the version and commit of the tool that made it. If you load files from different versions, the page warns that timing rules may differ.
-- **Speed per watt.** Measure what a machine draws under load with a wall meter or smart plug, then enter it under **MANAGE MACHINES** (or `"watts": 320` on the machine in `race.config.json`). The charts then add a tokens-per-second-per-watt chart. The watts are your number, and the tool does not measure power. The chart needs real token counts, not streamed chunks.
+- **Speed per watt.** Measure what a machine draws under load with a wall meter or smart plug, then enter it under **MANAGE MACHINES** (or `"watts": 320` on the machine in `race.config.json`). The charts then add a tokens-per-second-per-watt chart. The watts are your number, because only a wall meter sees the whole machine. The GPU watts a sweep can sample are shown on their own chart and are not used here. The chart needs real token counts, not streamed chunks.
 
 ## Command line
 
@@ -757,14 +781,14 @@ bun run soak --minutes 30 --streams 4 --size 4k                                 
 ```
 
 - **agent** lets the cache work, which every race prevents. It sends each turn with the whole conversation before it,
-  then the same turns again with a new first line, so nothing is cached. Turn 1 is cold both ways, so the totals start
+  then the same turns again with a new first line, so nothing is cached (`--no-cold` skips that half). Turn 1 is cold both ways, so the totals start
   at turn 2. When the two passes match, prefix caching is off or too small, and it says so.
 - **load** sends each request at its time whether or not the earlier ones are done, with the same random arrivals (from
   `--seed`) for every machine. The limit it names is the last rate before the first miss.
 - **jsontest** asks each task twice: with the schema only in the prompt, then with `response_format` enforcing it. It
   first asks for plain words under a schema, which finds servers that accept the setting and ignore it. A reply in a
   code fence counts as unreadable, because a program would fail on it.
-- **router** sends each pair one after the other, taking turns at going first, and compares within the pair. Both names
+- **router** sends each pair (30 at each size; `--pairs` changes it) one after the other, taking turns at going first, and compares within the pair. Both names
   must lead to the same model on the same machine; it cannot check that. When the effect is lost in the ordinary
   variation it says so instead of giving a number.
 - **soak** compares the first five minutes with the last five, leaving out the very first. Power, temperature and clock
@@ -938,9 +962,23 @@ stream that finished), and its `firstWordSec` is the median of the streams, `las
 `streams`, not from those summaries. A one-stream line has none of the three and is exactly what
 it always was.
 
+A race that asked for another [kind of text](#kinds-of-text-and-speculative-decoding) carries `text`, and one at a
+[fixed length](#fixed-length) carries `fixedLength`. An ordinary race has neither.
+
 `bun run report` reads it back and prints medians per lane, preset **and streams per machine** —
-a four-stream run is a different measurement from a one-stream run and is never pooled with it.
+a four-stream run is a different measurement from a one-stream run and is never pooled with it. The same goes for
+another kind of text and for a fixed length ("4k code", "4k, fixed length").
 With several streams it adds an ALL STREAMS column beside SPEED, which is one stream's median.
+
+Everything else has a file of its own in `results/` (also gitignored):
+
+| File | Written by |
+|---|---|
+| `run-race-<time>.json`, `run-sweep-<time>.json` | the page and `bun run sweep`: the file to share |
+| `sweep-<time>.csv` | a sweep's table. New columns are always added at the end |
+| `quality-<time>.json` | `bun run quality`, `tbench` and `tooleval` |
+| `quality-<time>.partial.jsonl` | a quality run in progress or unfinished. Removed once every question has an answer; safe to delete if you will not resume it |
+| `test-<name>-<time>.json` | `bun run agent`, `load`, `jsontest`, `router` and `soak`, with the raw measurements |
 
 ## Failure is shown, not hidden
 
