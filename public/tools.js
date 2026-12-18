@@ -10,6 +10,8 @@ const el = {
   ssh: $("tools-ssh"), sshBox: $("tools-ssh-box"), sshNote: $("tools-ssh-note"), sshLines: $("tools-ssh-lines"), sshCopy: $("tools-ssh-copy"),
   runsRow: $("tools-runs-row"), runA: $("tools-run-a"), runB: $("tools-run-b"), resume: $("tools-resume"), compare: $("tools-compare"),
   update: $("tools-update"), status: $("tools-status"), log: $("tools-log"),
+  shareRow: $("tools-share-row"), hardware: $("tools-hardware"), shareNotes: $("tools-share-notes"), share: $("tools-share"),
+  shareBox: $("tools-share-box"), shareLines: $("tools-share-lines"), shareFile: $("tools-share-file"), shareOpen: $("tools-share-open"),
 };
 
 const QUESTION_NAMES = { gsm8k: "GSM8K (M08, M13)", "mmlu-pro": "MMLU-Pro (M10)", "mmmu-pro": "MMMU-Pro (M16)", scicode: "SciCode (M17)" };
@@ -17,7 +19,7 @@ let state = null;
 // The steps and machine picked last time, so a reload or tomorrow's visit starts where you left off.
 const remembered = (() => { try { return JSON.parse(localStorage.getItem("lsb-tests") ?? "{}"); } catch { return {}; } })();
 const picked = new Set(Array.isArray(remembered.steps) ? remembered.steps : []);
-const remember = () => { try { localStorage.setItem("lsb-tests", JSON.stringify({ steps: [...picked], machine: el.machine.value })); } catch { /* private window */ } };
+const remember = () => { try { localStorage.setItem("lsb-tests", JSON.stringify({ steps: [...picked], machine: el.machine.value, hardware: el.hardware.value.trim() })); } catch { /* private window */ } };
 let pollTimer = null;
 let shownJob = null;
 
@@ -89,6 +91,8 @@ function render() {
   }
 
   el.runsRow.hidden = s.records.length === 0;
+  el.shareRow.hidden = s.records.length === 0;
+  if (!el.hardware.value && typeof remembered.hardware === "string") el.hardware.value = remembered.hardware;
   const a = el.runA.value;
   const bVal = el.runB.value;
   el.runA.textContent = "";
@@ -103,6 +107,7 @@ function render() {
   else if (s.records.length > 1) el.runB.value = s.records[1].name;
 
   const running = s.job?.running === true;
+  el.share.disabled = !s.canChange;
   for (const b of [el.check, el.run, el.resume, el.compare, el.update, ...el.questions.querySelectorAll("button:not(:disabled)")]) b.disabled = running || !s.canChange || s.busy;
   el.set.disabled = running || !s.canChange || s.busy;
   el.stop.hidden = !running;
@@ -185,6 +190,35 @@ el.set.addEventListener("change", async () => {
     el.status.textContent = err.message;
   }
 });
+// Sharing: the server writes one file and says what is in it. Sending it is the person's own step, on GitHub.
+el.share.addEventListener("click", async () => {
+  el.shareBox.hidden = true;
+  if (el.hardware.value.trim().length < 3) {
+    el.status.className = "control-note bad";
+    el.status.textContent = "Say what the machine is first, for example: Mac Studio M3 Ultra, 512 GB.";
+    el.hardware.focus();
+    return;
+  }
+  remember();
+  try {
+    const p = await post("/api/tools/submit", { record: el.runA.value, hardware: el.hardware.value.trim(), notes: el.shareNotes.value.trim() });
+    el.shareLines.textContent = p.lines.join("\n");
+    el.shareBox.hidden = false;
+    el.shareFile.hidden = el.shareOpen.hidden = !p.ok;
+    el.status.className = p.ok ? "control-note" : "control-note bad";
+    el.status.textContent = p.ok ? `The file is ready (${Math.round(p.bytes / 1024)} KB). Read what it holds below, then save it and open the form.` : "This run cannot be shared yet. The lines below say why.";
+    if (p.ok) {
+      el.shareFile.href = `/api/tools/submission/${encodeURIComponent(p.name)}`;
+      el.shareFile.setAttribute("download", p.name);
+      // Only ever the results repository's own form: anything else from the server is not opened.
+      el.shareOpen.href = p.url.startsWith("https://github.com/") ? p.url : "https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS";
+    }
+  } catch (err) {
+    el.status.className = "control-note bad";
+    el.status.textContent = err.message;
+  }
+});
+el.runA.addEventListener("change", () => { el.shareBox.hidden = true; });
 el.ssh.addEventListener("click", async () => {
   try {
     const help = await post("/api/tools/ssh", { machine: el.machine.value });

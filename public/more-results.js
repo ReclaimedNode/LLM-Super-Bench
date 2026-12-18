@@ -21,6 +21,13 @@ export function isResultFile(raw) {
   return !!raw && typeof raw === "object" && (raw.format === QUALITY_FORMAT || raw.format === TEST_FORMAT);
 }
 
+/** The results inside a submission file as [name, contents], or null when the file is not one. The name says whose machine and which test. */
+export function submissionParts(parsed) {
+  if (!parsed || typeof parsed !== "object" || parsed.format !== "llm-super-bench-submission" || !parsed.files || typeof parsed.files !== "object") return null;
+  const who = typeof parsed.hardware === "string" ? parsed.hardware.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 60) : "";
+  return Object.entries(parsed.files).slice(0, 60).map(([name, content]) => [`${who || "Submission"} · ${String(name).replace(/-\d{4}-\d\d-\d\dT.*$/, "").replace(/\.json$/i, "").slice(0, 40)}`, content]);
+}
+
 /** Checks a parsed quality or test file and keeps only what the page draws. Never throws. */
 export function readResultFile(raw) {
   if (!isResultFile(raw)) return { ok: false, error: "This is not an LLM-Super-Bench results file." };

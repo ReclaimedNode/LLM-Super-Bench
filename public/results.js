@@ -1,7 +1,7 @@
 import {
   METRICS, barChartSvg, esc, buildSeries, cells, lineChartSvg, memoryText, presetLabel, readRunFile, rowAt, rowChartSvg, rowsToCsv, textLabel, samplingText, MAX_FILE_BYTES,
 } from "/charts.js";
-import { MAX_RESULT_BYTES, isResultFile, readResultFile, resultGroups } from "/more-results.js";
+import { MAX_RESULT_BYTES, isResultFile, readResultFile, resultGroups, submissionParts } from "/more-results.js";
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -492,6 +492,18 @@ async function addFiles(fileList) {
       parsed = JSON.parse(await f.text());
     } catch {
       problems.push(`${f.name}: not a JSON file.`);
+      continue;
+    }
+    // A submission (bun run submit, or a file from the public results repository) holds a run's results together:
+    // each is checked and added like a file of its own.
+    const inside = submissionParts(parsed);
+    if (inside) {
+      if (inside.length === 0) problems.push(`${f.name}: no results were found in this submission.`);
+      for (const [name, content] of inside) {
+        const result = isResultFile(content) ? readResultFile(content) : readRunFile(content);
+        if (!result.ok) { problems.push(`${f.name}, ${name}: ${result.error}`); continue; }
+        addSource(name, result.file);
+      }
       continue;
     }
     const other = isResultFile(parsed);

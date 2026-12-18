@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Share a run** (`bun run submit`, or SHARE THESE RESULTS under TESTS): one file of a methodology run for the public
+  results at [LLM-SUPERBENCH-RESULTS](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS). The machine's name
+  becomes the hardware name you type, and addresses, host names, home folders, logins and keys are masked. Nothing is
+  sent by the tool: you attach the file on GitHub yourself. The results page opens a submission file and draws each
+  result in it.
 - **`bun start`**: one command on macOS, Windows and Linux. It starts the page and opens it in the browser. With no
   password it answers this computer only, and everything on the page can be changed.
 - **TESTS panel**: the standard test set (check, run, stop, finish a stopped run, compare two runs), question

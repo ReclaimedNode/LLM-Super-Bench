@@ -35,6 +35,7 @@ import type { RunFile } from "./runfile.ts";
 import { watchMemory } from "./memory.ts";
 import { parseSweepRequest, runSweep } from "./sweep.ts";
 import type { SweepEvent } from "./sweep.ts";
+import { SUBMISSION_NAME, prepare as prepareSubmission } from "./submit.ts";
 import type { RaceEvent } from "./types.ts";
 
 const PUBLIC_DIR = resolve(PROJECT_ROOT, "public");
@@ -559,6 +560,13 @@ async function handleTools(req: Request, url: URL): Promise<Response> {
   if (url.pathname === "/api/tools/job" && req.method === "GET") {
     return Response.json({ job: jobs.status() }, { headers: { "Cache-Control": "no-store" } });
   }
+  // A prepared submission, to save from the browser: the page may be open on another computer than the one that holds results/.
+  if (url.pathname.startsWith("/api/tools/submission/") && req.method === "GET") {
+    const name = url.pathname.slice("/api/tools/submission/".length);
+    const file = SUBMISSION_NAME.test(name) ? Bun.file(resolve(PROJECT_ROOT, "results", name)) : null;
+    if (!file || !(await file.exists())) return new Response("not found", { status: 404 });
+    return new Response(file, { headers: { "Content-Type": "application/json", "Content-Disposition": `attachment; filename="${name}"`, "Cache-Control": "no-store" } });
+  }
   if (req.method !== "POST") return new Response("not found", { status: 404 });
   if (!canChange) return Response.json({ error: NEEDS_PASSWORD }, { status: 403 });
   const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
@@ -567,6 +575,18 @@ async function handleTools(req: Request, url: URL): Promise<Response> {
   const known = (name: string | null) => name !== null && config.lanes.some((l) => l.label === name);
 
   if (url.pathname === "/api/tools/stop") return Response.json({ ok: jobs.stop() });
+
+  // Nothing is sent anywhere: this writes results/submission-<time>.json and says what is in it.
+  if (url.pathname === "/api/tools/submit") {
+    const record = text(body.record, 120);
+    const hardware = text(body.hardware, 120);
+    const notes = body.notes === undefined || body.notes === "" ? undefined : typeof body.notes === "string" && body.notes.length <= 500 ? body.notes : null;
+    if (record === null) return Response.json({ error: "Pick a run to share." }, { status: 400 });
+    if (hardware === null || hardware.trim().length < 3) return Response.json({ error: "Say what the machine is, for example: Mac Studio M3 Ultra, 512 GB." }, { status: 400 });
+    if (notes === null) return Response.json({ error: "The notes can be at most 500 characters." }, { status: 400 });
+    const p = await prepareSubmission({ record, hardware, notes });
+    return Response.json({ ok: p.ok, name: p.name, bytes: p.bytes, url: p.url, lines: p.lines });
+  }
 
   if (url.pathname === "/api/tools/ssh") {
     const lane = config.lanes.find((l) => l.label === machine);

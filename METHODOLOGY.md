@@ -293,6 +293,23 @@ bun run router --direct "{machine}" --router "{router}" --sizes short,4k --pairs
 
 Optional: runs only when named. Added 2026-12-17. Repeats within 20%. Needs: a second machine entry for the router. Inputs `b04966d70ac9f149`.
 
+## Sharing a run
+
+A finished run can be added to the public results at
+[LLM-SUPERBENCH-RESULTS](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS), where the same steps on other
+people's machines are kept:
+
+```bash
+bun run submit --hardware "Mac Studio M3 Ultra, 512 GB"     # the newest run; or SHARE THESE RESULTS under TESTS
+```
+
+It writes one file with the run's record and the results of every finished step, with the machine's name replaced by
+the hardware name and anything that says where a machine is masked, and gives the address of the form to attach it
+to. Nothing is sent by the tool. Because the steps never change, a run shared today still compares with one shared
+next year: `compare` uses the steps two runs have in common. Put the launch command in the machine's notes before the
+run, since it is what lets someone else set the same thing up. See "Send your results to the public table" in the
+README.
+
 ## Notes on steps
 
 Added to at the end, like the steps.

@@ -36,6 +36,7 @@ The page opens in your browser. Everything else is done there:
 | Download questions for the quality tests | **TESTS**, under QUESTIONS |
 | Switch to another set of machines (`race.config.<name>.json`) | **TESTS**, under MACHINE SET |
 | Read memory, GPU power and temperature | **TESTS**, SET UP FOR THIS MACHINE: one line to paste, once per machine |
+| Send a run to the [public results](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS) | **TESTS**, SHARE THESE RESULTS |
 | Update the tool | **TESTS**, UPDATE FROM GITHUB, then start it again |
 
 Leave the window running `bun start` open while you use the page. A test started under TESTS keeps running if you close the
@@ -610,6 +611,32 @@ When a race or a sweep finishes, a **RESULTS** bar appears under the controls wi
 
 On the results page, **ADD ANOTHER RUN FILE** loads a file someone else sent and draws their machines beside yours, labelled by file. The results page opened by VIEW CHARTS always starts with this server's latest run (remove it with its ×). To look at someone else's file on its own, press **COMPARE RUN FILES** (under RESULTS, at the top of the race page): it opens `/results.html?compare`, a results tab that starts empty and draws only the files you add (your own saved runs are still offered under SAVED ON THIS SERVER). **DOWNLOAD ALL SHOWN (.csv)** gives one spreadsheet of the races and sweeps on screen. Run files are checked and cleaned when loaded; nothing in them is run.
 
+### Send your results to the public table
+
+Runs of the [standard test set](METHODOLOGY.md) from anyone's machines are kept side by side at
+[LLM-SUPERBENCH-RESULTS](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS). To add yours:
+
+1. Finish a methodology run (RUN under TESTS, or `bun run methodology run`).
+2. Under **TESTS**, in **SHARE THESE RESULTS**, pick the run under EARLIER RUNS, type what the machine is (for example
+   `Mac Studio M3 Ultra, 512 GB`) and press **PREPARE THE FILE**. From a terminal:
+   `bun run submit --hardware "Mac Studio M3 Ultra, 512 GB"` (add the run's file to pick one other than the newest, and
+   `--open` to open the form).
+3. Press **SAVE THE FILE**, then **OPEN THE FORM ON GITHUB**, drag the file into the box marked Results file, and
+   submit. You need a GitHub account. Results are published under CC BY 4.0.
+
+**Nothing is sent from the tool.** It writes `results/submission-<time>.json` and shows what is in it; attaching it is
+your own step, signed in as yourself, so the tool holds no key or login. Before the file is written, the machine's own
+name is replaced by the hardware name you typed, and network addresses, local host names, home folders, logins and API
+keys are masked, along with every web address in the launch notes. The start of each answer in a quality run is left
+out. The launch notes are shown as they will be published. The file is plain text, so look it over.
+
+The file is then checked by the same code the results repository uses (`public/submission-check.js`), so anything it
+would refuse is said before you send it. There a script checks it again and a maintainer looks at it before it is
+published. The numbers themselves are not measured again: a row in the public table is what its submitter reported.
+
+A submission file, your own or one downloaded from the results repository, opens with **ADD ANOTHER RUN FILE** on the
+results page: each result inside it is drawn beside yours.
+
 The server keeps the latest finished run in memory (served at `/api/last-run`) and also writes each one to `results/run-<race|sweep>-<time>.json`. Restarting the server clears the in-memory copy; open a saved file from `results/` with ADD ANOTHER RUN FILE.
 
 The original repo's charts were made differently: a small Python script (`scripts/charts.py`) wrote fixed SVG files from its `data/` folder. This page does the same kind of drawing live in your browser, from your own runs.
@@ -1016,6 +1043,7 @@ Everything else has a file of its own in `results/` (also gitignored):
 | `quality-<time>.json` | `bun run quality`, `tbench` and `tooleval` |
 | `quality-<time>.partial.jsonl` | a quality run in progress or unfinished. Removed once every question has an answer; safe to delete if you will not resume it |
 | `methodology-<time>.json` | `bun run methodology run`: what ran, on what setup, and which of the files here are its results |
+| `submission-<time>.json` | SHARE THESE RESULTS and `bun run submit`: one methodology run with its results, masked, for the public results repository |
 | `test-<name>-<time>.json` | `bun run agent`, `load`, `jsontest`, `router` and `soak`, with the raw measurements |
 
 ## Failure is shown, not hidden
@@ -1047,6 +1075,7 @@ src/sustained.ts    the most streams each machine carried cleanly in a sweep
 src/memory.ts       each machine's memory, GPU power and heat, sampled over ssh while a sweep runs
 src/texts.ts        the kinds of text a race can ask for
 src/methodology.ts  bun run methodology; its steps are in methodology/steps.json
+src/submit.ts       bun run submit: one masked file of a run for the public results repository (the rules are in public/submission-check.js, shared with that repository)
 src/stats.ts        how sure a score is (the maths is in public/stats.js, shared with the page)
 src/testfile.ts     the file the single-purpose tests save
 src/tests/          bun run agent, load, jsontest, router, soak

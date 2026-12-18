@@ -769,5 +769,8 @@ main {
 .tools .choices button:disabled { opacity: 0.55; cursor: default; }
 .tools-code, .tools-log { background: #0c0d0e; border: 1px solid #34363a; padding: 10px 12px; margin: 8px 0; white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; }
 .tools-log { max-height: 420px; overflow-y: auto; }
+/* Links that sit among the buttons and look like them: saving the submission file, opening the form on GitHub. */
+.tools-link { font-family: var(--font-head); font-weight: 700; font-size: clamp(1rem, 1.35vw, 1.6rem); letter-spacing: 0.04em; color: var(--nc-cream); border: 2px solid var(--edge); padding: 0.5em 1em; line-height: 1; text-decoration: none; display: inline-block; }
+.tools-link:hover, .tools-link:focus-visible { border-color: var(--nc-gold); }
 .control-note.bad { color: #ff8a65; }
 .tools [hidden] { display: none !important; }

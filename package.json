@@ -35,6 +35,7 @@
     "jsontest": "bun run src/tests/json.ts",
     "router": "bun run src/tests/router.ts",
     "soak": "bun run src/tests/soak.ts",
-    "methodology": "bun run src/methodology.ts"
+    "methodology": "bun run src/methodology.ts",
+    "submit": "bun run src/submit.ts"
   }
 }

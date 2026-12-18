@@ -185,6 +185,22 @@
           </div>
           <select id="tools-run-b" aria-label="Run to compare with"></select>
         </div>
+        <!-- Makes one file of a run, with addresses and names masked, for the public results repository. Nothing is sent from here. -->
+        <div class="control" id="tools-share-row" hidden>
+          <span class="control-name">SHARE THESE RESULTS</span>
+          <input type="text" id="tools-hardware" maxlength="120" placeholder="what the machine is, e.g. Mac Studio M3 Ultra, 512 GB" aria-label="What the machine is" />
+          <input type="text" id="tools-share-notes" maxlength="500" placeholder="anything else worth knowing (optional)" aria-label="Notes to publish with the results" />
+          <div class="choices"><button type="button" id="tools-share">PREPARE THE FILE</button></div>
+          <p class="control-note">For the run picked under EARLIER RUNS. This makes one file and shows what is in it. Nothing is sent: you attach the file on GitHub yourself, where everyone's results are kept side by side. The hardware name is published in place of the machine's own name.</p>
+          <div id="tools-share-box" hidden>
+            <pre class="tools-code" id="tools-share-lines"></pre>
+            <div class="choices">
+              <a class="tools-link" id="tools-share-file" download>1. SAVE THE FILE</a>
+              <a class="tools-link" id="tools-share-open" target="_blank" rel="noopener noreferrer">2. OPEN THE FORM ON GITHUB</a>
+            </div>
+            <p class="control-note">Then drag the saved file into the box marked RESULTS FILE on that form and press Submit. You need a GitHub account. Results are published under CC BY 4.0.</p>
+          </div>
+        </div>
         <div class="control">
           <span class="control-name">THIS TOOL</span>
           <div class="choices"><button type="button" id="tools-update">UPDATE FROM GITHUB</button></div>

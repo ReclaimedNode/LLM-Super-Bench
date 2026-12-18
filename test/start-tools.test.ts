@@ -123,6 +123,11 @@ describe("bun start", () => {
       expect(t.steps.map((x: { id: string }) => x.id)).toContain("M18");
       const start = await fetch(`http://127.0.0.1:${s.port}/api/tools/start`, { method: "POST", headers: { host: `localhost:${s.port}`, "content-type": "application/json" }, body: JSON.stringify({ action: "check", machine: "Nobody", steps: ["M01"] }) });
       expect(start.status).toBe(400);
+      // Sharing: a name that is not a run in results/ makes no file, and only a submission can be downloaded.
+      const post = (body: unknown) => fetch(`http://127.0.0.1:${s.port}/api/tools/submit`, { method: "POST", headers: { host: `localhost:${s.port}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(await (await post({ record: "../race.config.json", hardware: "Some machine" })).json()).toMatchObject({ ok: false, name: null, url: null });
+      expect((await post({ record: "methodology-x.json", hardware: "a" })).status).toBe(400);
+      for (const name of ["..%2Frace.config.json", "methodology-x.json", "submission-none.json"]) expect((await fetch(`http://127.0.0.1:${s.port}/api/tools/submission/${name}`, { headers: { host: `localhost:${s.port}` } })).status).toBe(404);
     } finally {
       s.stop();
     }
@@ -133,6 +138,8 @@ describe("bun start", () => {
       expect((await (await fetch(`http://127.0.0.1:${s.port}/api/config`)).json()).editable).toBe(false);
       const r = await fetch(`http://127.0.0.1:${s.port}/api/tools/start`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "update" }) });
       expect(r.status).toBe(403);
+      const share = await fetch(`http://127.0.0.1:${s.port}/api/tools/submit`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ record: "methodology-x.json", hardware: "Some machine" }) });
+      expect(share.status).toBe(403);
     } finally {
       s.stop();
     }
