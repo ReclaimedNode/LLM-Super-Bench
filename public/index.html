@@ -133,6 +133,67 @@
       </div>
     </details>
 
+    <!-- The standard test set (METHODOLOGY.md), question downloads, updates and machine sets. Each runs as a job on the server, so it carries on when this tab is closed. -->
+    <details class="sweep" id="tools-panel">
+      <summary>TESTS: THE STANDARD TEST SET, DOWNLOADS AND UPDATES</summary>
+      <div class="sweep-body tools">
+        <p class="control-note" id="tools-locked" hidden></p>
+        <div class="control" id="tools-set-row" hidden>
+          <span class="control-name">MACHINE SET</span>
+          <select id="tools-set" aria-label="Machine set"></select>
+          <p class="control-note">Switches the whole page to another race.config.&lt;name&gt;.json.</p>
+        </div>
+        <div class="control">
+          <span class="control-name">MACHINE</span>
+          <select id="tools-machine" aria-label="Machine to test"></select>
+          <p class="control-note">One machine at a time, on its own address, with nothing else using it. See METHODOLOGY.md.</p>
+        </div>
+        <div class="control">
+          <span class="control-name">STEPS</span>
+          <div class="choices" id="tools-steps" role="group" aria-label="Steps to run"></div>
+          <p class="control-note" id="tools-steps-note"></p>
+        </div>
+        <div class="control" id="tools-router-row" hidden>
+          <span class="control-name">ROUTER FOR M18</span>
+          <select id="tools-router" aria-label="Router"></select>
+          <input type="text" id="tools-router-model" placeholder="model name on the router, e.g. qwen (optional)" aria-label="Model name on the router" />
+        </div>
+        <div class="sweep-actions">
+          <button class="start secondary" id="tools-check" type="button">CHECK</button>
+          <button class="start" id="tools-run" type="button">RUN</button>
+          <button class="start stop" id="tools-stop" type="button" hidden>STOP</button>
+        </div>
+        <div class="control">
+          <span class="control-name">QUESTIONS</span>
+          <div class="choices" id="tools-questions"></div>
+        </div>
+        <div class="control">
+          <span class="control-name">MEMORY AND POWER READINGS</span>
+          <div class="choices"><button type="button" id="tools-ssh">SET UP FOR THIS MACHINE</button></div>
+          <div id="tools-ssh-box" hidden>
+            <p class="control-note" id="tools-ssh-note"></p>
+            <pre class="tools-code" id="tools-ssh-lines"></pre>
+            <div class="choices"><button type="button" id="tools-ssh-copy">COPY</button></div>
+          </div>
+        </div>
+        <div class="control" id="tools-runs-row" hidden>
+          <span class="control-name">EARLIER RUNS</span>
+          <select id="tools-run-a" aria-label="A run"></select>
+          <div class="choices">
+            <button type="button" id="tools-resume">FINISH THIS RUN</button>
+            <button type="button" id="tools-compare">COMPARE WITH</button>
+          </div>
+          <select id="tools-run-b" aria-label="Run to compare with"></select>
+        </div>
+        <div class="control">
+          <span class="control-name">THIS TOOL</span>
+          <div class="choices"><button type="button" id="tools-update">UPDATE FROM GITHUB</button></div>
+        </div>
+        <p class="control-note" id="tools-status" aria-live="polite"></p>
+        <pre class="tools-log" id="tools-log" hidden></pre>
+      </div>
+    </details>
+
     <main>
       <section class="lanes" id="lanes"></section>
 
@@ -197,5 +258,6 @@
     </template>
 
     <script src="/app.js"></script>
+    <script type="module" src="/tools.js"></script>
   </body>
 </html>

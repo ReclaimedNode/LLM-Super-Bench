@@ -83,7 +83,7 @@ describe("getting ready", () => {
   test("what is missing is named with how to get it", () => {
     const none = { file: () => false, program: () => false, router: false };
     const step = (id: string) => file.steps.find((s) => s.id === id)!;
-    expect(missingFor(step("M08"), none)).toEqual(["M08 needs its questions: bun run quality:fetch gsm8k"]);
+    expect(missingFor(step("M08"), none)).toEqual(["M08 needs its questions: press DOWNLOAD under TESTS on the page, or run bun run quality:fetch gsm8k"]);
     expect(missingFor(step("M18"), none)[0]).toContain("--router");
     expect(missingFor(step("M01"), none)).toEqual([]);
   });

@@ -357,20 +357,26 @@ export function readDetails(
   // request it accepts as `max_model_len`, and it says its version at /version.
   // TensorFold answers llama.cpp's /props and lists max_model_len like vLLM, but names itself in owned_by.
   const tensorfold = str(first?.owned_by)?.toLowerCase() === "tensorfold";
-  const vllm = !tensorfold && (str(first?.owned_by) === "vllm" || num(first?.max_model_len) !== null);
-  const modelPath = str(props?.model_path) ?? (vllm ? str(first?.root) : null);
+  // mlx-serve lists max_model_len like vLLM too, and says in its `meta` what the API cannot otherwise see: whether a
+  // drafter or MTP head is loaded and how the KV cache is stored. That goes in the build, so a run records it.
+  const mlxServe = str(first?.owned_by)?.toLowerCase() === "mlx-serve";
+  const vllm = !tensorfold && !mlxServe && (str(first?.owned_by) === "vllm" || num(first?.max_model_len) !== null);
+  const modelPath = str(props?.model_path) ?? (vllm ? str(first?.root) : mlxServe ? str(first?.id) : null);
   const modelFile = modelPath ? baseName(modelPath) : null;
   const version = str(obj(answers.version)?.version);
-  const build = str(props?.build_info) ?? (vllm ? (version ? `vLLM ${version}` : "vLLM") : null);
+  const onOff = (v: unknown) => (v === true ? "on" : v === false ? "off" : "not reported");
+  const mlxServeBuild = mlxServe ? `mlx-serve; drafter ${onOff(meta?.drafter_loaded)}, MTP ${onOff(meta?.mtp_loaded)}, KV cache ${str(meta?.kv_quant) ?? "not reported"}` : null;
+  const build = str(props?.build_info) ?? mlxServeBuild ?? (vllm ? (version ? `vLLM ${version}` : "vLLM") : null);
   const maxSeqs = answers.metrics ? /max_num_seqs="(\d+)"/.exec(answers.metrics) : null;
   const metricSlots = maxSeqs && Number(maxSeqs[1]) > 0 ? Number(maxSeqs[1]) : null;
 
   const listed = Array.isArray(obj(answers.models)?.data) ? (obj(answers.models)!.data as unknown[]) : null;
   const other = readEngine(str(first?.id), first, { models: listed, configuredModel: lane.model ?? null, ...(answers.extra ?? {}) });
-  const engine = lane.engine ?? (tensorfold ? "TensorFold" : props !== null && (props.model_path !== undefined || props.build_info !== undefined) ? "llama.cpp" : vllm ? "vLLM" : other.engine);
+  const engine = lane.engine ?? (mlxServe ? "mlx-serve" : tensorfold ? "TensorFold" : props !== null && (props.model_path !== undefined || props.build_info !== undefined) ? "llama.cpp" : vllm ? "vLLM" : other.engine);
 
   const modalities = obj(props?.modalities);
-  const vision = typeof modalities?.vision === "boolean" ? modalities.vision : null;
+  const inputs = Array.isArray(first?.input_modalities) ? (first!.input_modalities as unknown[]) : null;
+  const vision = typeof modalities?.vision === "boolean" ? modalities.vision : inputs ? inputs.includes("image") : null;
 
   const template = str(props?.chat_template);
   const templateMentionsThinking = template === null ? null : /think|reasoning/i.test(template);

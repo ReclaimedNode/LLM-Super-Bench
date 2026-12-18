@@ -762,3 +762,12 @@ main {
 
 .updatebar { padding: 10px 20px; border: 2px solid var(--nc-gold, #f1a21a); font-size: clamp(0.8rem, 0.95vw, 1.05rem); }
 .updatebar[hidden] { display: none; }
+
+/* TESTS panel */
+.tools select, .tools input[type="text"] { font: inherit; color: var(--ink, #f1efe4); background: #121315; border: 2px solid #34363a; padding: 0.45em 0.7em; max-width: 100%; }
+.tools input[type="text"] { min-width: min(100%, 360px); margin-top: 6px; }
+.tools .choices button:disabled { opacity: 0.55; cursor: default; }
+.tools-code, .tools-log { background: #0c0d0e; border: 1px solid #34363a; padding: 10px 12px; margin: 8px 0; white-space: pre-wrap; word-break: break-word; font-size: 0.8rem; }
+.tools-log { max-height: 420px; overflow-y: auto; }
+.control-note.bad { color: #ff8a65; }
+.tools [hidden] { display: none !important; }

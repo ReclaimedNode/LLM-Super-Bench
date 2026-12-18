@@ -10,6 +10,10 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { CONFIG_PATH, EXAMPLE_CONFIG_PATH, PROJECT_ROOT, loadConfig, loadPromptSource } from "./config.ts";
+import { Jobs, QUESTION_SETS, listSets, questionsHere, readSet, setPath, sshHelp } from "./jobs.ts";
+import { RECORD_FORMAT, loadSteps } from "./methodology.ts";
+import { readdir } from "node:fs/promises";
+import { basename } from "node:path";
 import { readLanesState, withServedModels } from "./lanes.ts";
 import { PRESETS, PRESET_IDS, targetCharsFor } from "./prompt.ts";
 import { passwordOk } from "./auth.ts";
@@ -45,6 +49,7 @@ const STATIC_FILES: Record<string, { file: string; type: string }> = {
   "/charts.js": { file: "charts.js", type: "text/javascript; charset=utf-8" },
   "/stats.js": { file: "stats.js", type: "text/javascript; charset=utf-8" },
   "/more-results.js": { file: "more-results.js", type: "text/javascript; charset=utf-8" },
+  "/tools.js": { file: "tools.js", type: "text/javascript; charset=utf-8" },
   "/results.css": { file: "results.css", type: "text/css; charset=utf-8" },
 };
 
@@ -53,6 +58,8 @@ const loaded = await loadConfig();
 // and never captured: `config` and `laneIds` are replaced when a change is saved.
 let config = loaded.config;
 let usedExample = loaded.usedExample;
+/** The machine set in use. The page can switch to another race.config.<name>.json, and every save goes to this one. */
+let configPath = loaded.usedExample ? CONFIG_PATH : loaded.path;
 const maxConcurrency = config.maxConcurrency ?? 16;
 let laneIds = config.lanes.map((_, i) => `lane-${i}`);
 
@@ -80,6 +87,18 @@ let currentRun: AbortController | null = null;
  * for keeping the port off the internet.
  */
 const password = (process.env.RACE_PASSWORD ?? config.password ?? "").trim();
+
+/**
+ * `bun start` with no password: the page answers this computer only, so it may change machines and settings and
+ * start the long jobs. Anything that came from another computer cannot reach it, and a request that names another
+ * host (another site's page pointed at this port by a trick of DNS) is refused.
+ */
+const localOnly = password === "" && process.env.LSB_LOCAL === "1";
+/** Whether the page may change machines and settings and start jobs. */
+const canChange = password !== "" || localOnly;
+const NEEDS_PASSWORD = "This needs a password, because it lets the page make this server ask any address on the network. Start it with bun start (this computer only), or with RACE_PASSWORD=... and reload.";
+
+const jobs = new Jobs();
 
 /**
  * Runs one job that talks to the page over an event stream, and holds the one
@@ -142,8 +161,9 @@ const throttle = makeThrottle();
 const tool = await toolInfo();
 const updates = makeUpdateChecker();
 
-const server = Bun.serve({
+export const server = Bun.serve({
   port: config.port,
+  ...(localOnly ? { hostname: "127.0.0.1" } : {}),
   idleTimeout: 255, // seconds; a 32K race on slow hardware outlives the default
   maxRequestBodySize: MAX_REQUEST_BYTES,
   async fetch(req, srv) {
@@ -154,6 +174,10 @@ const server = Bun.serve({
 async function handle(req: Request, client: string): Promise<Response> {
   {
     const url = new URL(req.url);
+
+    if (localOnly && !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(req.headers.get("host") ?? "")) {
+      return new Response("This page answers this computer only. Open it as http://localhost.", { status: 403 });
+    }
 
     // Another website must not be able to act through the visitor's saved password.
     if (!sameOriginOk(req.method, req.headers)) {
@@ -216,7 +240,8 @@ async function handle(req: Request, client: string): Promise<Response> {
         usingExampleConfig: usedExample,
         // Changing machines from the page needs the password, because it lets the
         // page make this server ask any address on the network.
-        editable: password !== "",
+        editable: canChange,
+        set: basename(configPath),
         sourceError,
       });
     }
@@ -266,19 +291,14 @@ async function handle(req: Request, client: string): Promise<Response> {
 
     // ---- reply length, thinking and sampling, for every machine (needs the password)
     if (url.pathname === "/api/settings" && req.method === "POST") {
-      if (password === "") {
-        return Response.json(
-          { error: "Changing settings from the page needs a password. Start the server with RACE_PASSWORD=... and reload." },
-          { status: 403 },
-        );
-      }
+      if (!canChange) return Response.json({ error: NEEDS_PASSWORD }, { status: 403 });
       if (raceInFlight) {
         return Response.json({ error: "A race is running. Change this after it finishes." }, { status: 409 });
       }
       const parsed = parseSettings(await req.json().catch(() => ({})));
       if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
       // On the built-in example config nothing is written, so a settings click cannot create a config of mock machines.
-      const result = await applySettings({ config, change: parsed.change, writePath: usedExample ? undefined : CONFIG_PATH });
+      const result = await applySettings({ config, change: parsed.change, writePath: usedExample ? undefined : configPath });
       if (!result.ok) return Response.json({ error: result.error }, { status: 400 });
       config = result.config;
       return Response.json({
@@ -293,12 +313,7 @@ async function handle(req: Request, client: string): Promise<Response> {
 
     // ---- changing which machines are tested (needs the password)
     if (url.pathname.startsWith("/api/lanes")) {
-      if (password === "") {
-        return Response.json(
-          { error: "Changing machines from the page needs a password, because it lets the page make this server ask any address. Start the server with RACE_PASSWORD=... and reload." },
-          { status: 403 },
-        );
-      }
+      if (!canChange) return Response.json({ error: NEEDS_PASSWORD }, { status: 403 });
 
       if (url.pathname === "/api/lanes-config" && req.method === "GET") {
         return Response.json({
@@ -323,7 +338,7 @@ async function handle(req: Request, client: string): Promise<Response> {
         // Held while the machines are asked, so a race cannot start on half a change.
         raceInFlight = true;
         try {
-          const result = await applyEdit({ config, edited: parsed.lanes, writePath: CONFIG_PATH });
+          const result = await applyEdit({ config, edited: parsed.lanes, writePath: configPath });
           if (!result.ok) return Response.json({ error: result.problems.join(" ") , problems: result.problems }, { status: 400 });
           config = result.config;
           laneIds = config.lanes.map((_, i) => `lane-${i}`);
@@ -376,6 +391,12 @@ async function handle(req: Request, client: string): Promise<Response> {
         .filter(({ laneId }) => wanted.includes(laneId));
       const machines = await Promise.all(picked.map(({ lane, laneId }) => probeDetails(lane, laneId)));
       return Response.json({ machines, differences: differences(machines) });
+    }
+
+    if (url.pathname.startsWith("/api/tools")) return handleTools(req, url);
+
+    if ((url.pathname === "/api/race" || url.pathname === "/api/sweep") && req.method === "POST" && jobs.running()) {
+      return Response.json({ error: `${jobs.status()!.title} is running on the machines. Wait for it, or stop it under TESTS.` }, { status: 409 });
     }
 
     if (url.pathname === "/api/race" && req.method === "POST") {
@@ -511,11 +532,105 @@ async function handle(req: Request, client: string): Promise<Response> {
   }
 }
 
+/** The TESTS panel: the methodology, downloads, updates and switching machine sets, all as jobs. */
+async function handleTools(req: Request, url: URL): Promise<Response> {
+  if (url.pathname === "/api/tools" && req.method === "GET") {
+    const steps = await loadSteps();
+    const records = (await readdir(resolve(PROJECT_ROOT, "results")).catch(() => [] as string[])).filter((n) => /^methodology-.+\.json$/.test(n)).sort().reverse().slice(0, 40);
+    const read = await Promise.all(records.map(async (name) => {
+      const r = (await Bun.file(resolve(PROJECT_ROOT, "results", name)).json().catch(() => null)) as { format?: string; createdAt?: string; machine?: string; plan?: string[]; steps?: { id: string; status: string }[] } | null;
+      if (!r || r.format !== RECORD_FORMAT) return null;
+      const done = (r.plan ?? []).filter((id) => r.steps?.find((s) => s.id === id)?.status === "done").length;
+      return { name, createdAt: r.createdAt, machine: r.machine, plan: r.plan, done, total: r.plan?.length ?? 0 };
+    }));
+    return Response.json({
+      canChange,
+      platform: process.platform,
+      set: basename(configPath),
+      sets: listSets(),
+      machines: config.lanes.map((l) => l.label),
+      steps: steps.steps.map(({ id, name, question, core, needs }) => ({ id, name, question, core, needs })),
+      questions: questionsHere(),
+      records: read.filter(Boolean),
+      job: jobs.status(),
+      busy: raceInFlight,
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (url.pathname === "/api/tools/job" && req.method === "GET") {
+    return Response.json({ job: jobs.status() }, { headers: { "Cache-Control": "no-store" } });
+  }
+  if (req.method !== "POST") return new Response("not found", { status: 404 });
+  if (!canChange) return Response.json({ error: NEEDS_PASSWORD }, { status: 403 });
+  const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
+  const text = (v: unknown, max = 80) => (typeof v === "string" && v.length <= max && !/[\u0000-\u001f]/.test(v) ? v : null);
+  const machine = text(body.machine);
+  const known = (name: string | null) => name !== null && config.lanes.some((l) => l.label === name);
+
+  if (url.pathname === "/api/tools/stop") return Response.json({ ok: jobs.stop() });
+
+  if (url.pathname === "/api/tools/ssh") {
+    const lane = config.lanes.find((l) => l.label === machine);
+    if (!lane) return Response.json({ error: "Pick a machine." }, { status: 400 });
+    return Response.json(sshHelp(lane));
+  }
+
+  if (url.pathname === "/api/tools/set") {
+    if (raceInFlight || jobs.running()) return Response.json({ error: "Something is running. Switch sets after it finishes." }, { status: 409 });
+    const path = setPath(body.file);
+    const next = path ? readSet(path) : null;
+    if (!path || !next) return Response.json({ error: "That machine set could not be read." }, { status: 400 });
+    config = next;
+    configPath = path;
+    usedExample = false;
+    laneIds = config.lanes.map((_, i) => `lane-${i}`);
+    try {
+      sourceText = await loadPromptSource(config);
+      sourceError = null;
+    } catch (err) {
+      sourceError = err instanceof Error ? err.message : String(err);
+    }
+    return Response.json({ ok: true });
+  }
+
+  if (url.pathname !== "/api/tools/start") return new Response("not found", { status: 404 });
+  if (raceInFlight) return Response.json({ error: "A race or sweep is running. Start this after it finishes." }, { status: 409 });
+  const env = { RACE_CONFIG: configPath };
+  const action = body.action;
+  let started: ReturnType<Jobs["start"]>;
+  if (action === "check" || action === "run") {
+    if (!known(machine)) return Response.json({ error: "Pick a machine." }, { status: 400 });
+    const ids = Array.isArray(body.steps) ? body.steps.filter((s): s is string => typeof s === "string" && /^M\d{2,3}$/.test(s)) : [];
+    if (ids.length === 0) return Response.json({ error: "Pick at least one step." }, { status: 400 });
+    const router = text(body.router);
+    const routerModel = text(body.routerModel, 200);
+    if (router !== null && router !== "" && !known(router)) return Response.json({ error: "Pick the router from the machines." }, { status: 400 });
+    const args = ["methodology", action, "--machine", machine!, "--steps", ids.join(","), ...(router ? ["--router", router] : []), ...(router && routerModel ? ["--router-model", routerModel] : [])];
+    started = jobs.start(action, `${action === "check" ? "Checking" : "Running"} ${ids.join(", ")} on ${machine}`, args, env);
+  } else if (action === "resume") {
+    const record = text(body.record, 120);
+    if (record !== null && !/^methodology-[\w-]+\.json$/.test(record)) return Response.json({ error: "No such run." }, { status: 400 });
+    started = jobs.start("resume", "Finishing a stopped run", ["methodology", "resume", ...(record ? [resolve(PROJECT_ROOT, "results", record)] : [])], env);
+  } else if (action === "compare") {
+    const pair = [text(body.a, 120), text(body.b, 120)];
+    if (pair.some((p) => p === null || !/^methodology-[\w-]+\.json$/.test(p))) return Response.json({ error: "Pick two runs to compare." }, { status: 400 });
+    started = jobs.start("compare", "Comparing two runs", ["methodology", "compare", ...pair.map((p) => resolve(PROJECT_ROOT, "results", p!))], env);
+  } else if (action === "fetch") {
+    const suite = body.suite;
+    if (typeof suite !== "string" || !(QUESTION_SETS as readonly string[]).includes(suite)) return Response.json({ error: "Unknown question set." }, { status: 400 });
+    started = jobs.start("fetch", `Downloading the ${suite} questions`, ["quality:fetch", suite], env);
+  } else if (action === "update") {
+    started = jobs.start("update", "Updating the tool", ["update"], env);
+  } else {
+    return Response.json({ error: "Unknown action." }, { status: 400 });
+  }
+  return started.ok ? Response.json(started) : Response.json({ error: started.error }, { status: 409 });
+}
+
 const openWarning =
-  password === ""
+  localOnly ? "" : password === ""
     ? `
   WARNING: no password is set. Anyone on this network can start races. Changing machines is switched off.
-           Set one with:  RACE_PASSWORD='something-long' bun run race
+           Set one with:  RACE_PASSWORD='something-long' bun run race    (or use bun start, for this computer only)
 `
     : "";
 
@@ -531,6 +646,6 @@ console.log(`
   Lanes (${config.lanes.length}):
 ${laneLines}
 
-  Config: ${usedExample ? `${EXAMPLE_CONFIG_PATH}  (no race.config.json yet -- using the example, which points at the mock lanes)` : CONFIG_PATH}
+  Config: ${!usedExample ? configPath : usedExample ? `${EXAMPLE_CONFIG_PATH}  (no race.config.json yet -- using the example, which points at the mock lanes)` : CONFIG_PATH}
   Prompt: ${config.promptFile}${sourceError ? `  [${sourceError}]` : ""}
 ${openWarning}`);

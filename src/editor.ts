@@ -140,6 +140,7 @@ export type CheckResult =
   | {
       ok: true;
       address: string;
+      engine: string | null;
       modelFile: string | null;
       quant: string | null;
       build: string | null;
@@ -158,6 +159,7 @@ export async function checkMachine(address: unknown, fetchImpl?: Fetcher): Promi
   return {
     ok: true,
     address: baseUrl,
+    engine: d.engine,
     modelFile: d.modelFile ?? baseName(model.id),
     quant: d.quant,
     build: d.build,

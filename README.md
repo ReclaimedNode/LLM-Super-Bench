@@ -12,6 +12,40 @@ instant. Watch the replies stream side by side. Get an honest scoreboard.
 It is both the measuring instrument and the on-camera graphic, so the rule throughout is that
 no number appears under a name it has not earned.
 
+## Start here: one command, then everything is on the page
+
+It works the same on macOS, Windows and Linux. Once, on the computer that will run the tests:
+
+1. Install [Bun](https://bun.sh) (its page has a one-line installer for each system) and [Git](https://git-scm.com).
+2. `git clone https://github.com/reclaimednode/LLM-Super-Bench`
+
+Then, every time:
+
+```bash
+cd LLM-Super-Bench
+bun start
+```
+
+The page opens in your browser. Everything else is done there:
+
+| To | Where on the page |
+|---|---|
+| Add or change the machines | **MANAGE MACHINES**: type an address and it fills in the model, and starts the notes from what the server reports |
+| Race, sweep, see charts | The controls at the top, **SWEEP**, **VIEW CHARTS** |
+| Run the [standard test set](METHODOLOGY.md), check a machine first, finish a stopped run, compare two runs | **TESTS** |
+| Download questions for the quality tests | **TESTS**, under QUESTIONS |
+| Switch to another set of machines (`race.config.<name>.json`) | **TESTS**, under MACHINE SET |
+| Read memory, GPU power and temperature | **TESTS**, SET UP FOR THIS MACHINE: one line to paste, once per machine |
+| Update the tool | **TESTS**, UPDATE FROM GITHUB, then start it again |
+
+Leave the window running `bun start` open while you use the page. A test started under TESTS keeps running if you close the
+browser tab, and shows its progress when you open the page again.
+
+With no password, `bun start` answers only the computer it runs on, so nobody else on the network can use it. To open it
+from other computers, start it with a password: `RACE_PASSWORD='something-long' bun start` (on Windows PowerShell:
+`$env:RACE_PASSWORD='something-long'; bun start`). Every command below still works from a terminal, for scripts and
+scheduled jobs.
+
 ## What it can test
 
 | Question | How | Details |
@@ -47,8 +81,8 @@ Everything is saved in `results/` and loads on the results page. `scripts/head-t
 
 **Steps**
 1. `git clone https://github.com/reclaimednode/LLM-Super-Bench && cd LLM-Super-Bench`
-2. Try it with no hardware first: `bun run mock` in one terminal, `bun run race` in another, open the URL it prints and press START.
-3. Point it at your real machines: `RACE_PASSWORD='something-long' bun run race`, open the page, and add each machine's name and address under **MANAGE MACHINES** (for example `http://192.168.1.50:8000`). The page asks each machine what it is running and saves the list for you.
+2. Try it with no hardware first: `bun run mock` in one terminal, `bun start` in another, and press START on the page that opens.
+3. Point it at your real machines: on the page, add each machine's name and address under **MANAGE MACHINES** (for example `http://192.168.1.50:8000`). The page asks each machine what it is running and saves the list for you.
 4. Pick **HEAD TO HEAD** or **SOLO**, a prompt size and a stream count, then press START. Use **SWEEP** to run many sizes and stream counts in one go.
    With more than two machines saved, buttons under MACHINES pick which two race head to head (or which one runs solo). The page remembers the pick.
 5. When it finishes, **VIEW CHARTS** shows the graphs and **DOWNLOAD DATA** saves a file you can send to others to compare. See [Charts and sharing results](#charts-and-sharing-results).
@@ -57,7 +91,7 @@ Run a model that thinks before it answers? Read [Thinking models](#thinking-mode
 
 ## Updating
 
-On the machine that runs it:
+Press **UPDATE FROM GITHUB** under TESTS, then close the window running the page and `bun start` again. Or, on the machine that runs it:
 
 ```bash
 cd ~/LLM-Super-Bench
@@ -1023,6 +1057,8 @@ src/preflight.ts    model-list check and the usage probe
 src/race.ts         starts every stream of every picked lane in the same tick, ticks the clocks
 src/log.ts          results/runs.jsonl
 src/report.ts       bun run report
+src/start.ts        bun start: the page, opened in the browser
+src/jobs.ts         the long jobs the TESTS panel starts, machine sets, ssh setup lines
 src/server.ts       the one local server
 src/mock.ts         fake lanes with dials for delay, speed, cache and prefill slope
 

@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Race the same prompt across local OpenAI-compatible model servers, side by side, with honest timing \u2014 and benchmark a whole grid of prompt sizes across machines, with a results board.",
   "scripts": {
+    "start": "bun run src/start.ts",
     "race": "bun run src/server.ts",
     "lanes": "bun run src/lanescli.ts",
     "mock": "bun run src/mock.ts",

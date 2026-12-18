@@ -1,0 +1,3 @@
+# No line-ending conversion, on any system. A prompt checked out with Windows line endings would be a different
+# prompt, and the methodology checks every step still sends exactly what it was defined to send.
+* -text

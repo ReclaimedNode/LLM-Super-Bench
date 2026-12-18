@@ -576,6 +576,8 @@ export function startMemoryStream(
   handlers: MemoryHandlers,
   opts: { intervalSec?: number; maxSec?: number; connectTimeoutSec?: number } = {},
 ): () => void {
+  // Windows has no sh: this computer's own memory is read only on Linux and macOS. Other machines still are, over ssh.
+  if (where.kind === "local" && process.platform === "win32") throw new Error("this computer runs Windows, whose memory this tool does not read");
   const argv =
     where.kind === "local"
       ? ["sh", "-s"]
@@ -648,7 +650,8 @@ export function watchMemory(lanes: Pick<LaneConfig, "label" | "baseUrl" | "ssh">
     }
     try {
       return startMemoryStream(where, handlers);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("this computer runs Windows")) throw err;
       // sshArgs refuses a host or user with characters a remote shell could act on.
       throw new Error("its ssh settings contain characters that are not allowed (letters, digits and _ . / ~ - only)");
     }

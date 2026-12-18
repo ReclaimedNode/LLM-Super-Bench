@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **`bun start`**: one command on macOS, Windows and Linux. It starts the page and opens it in the browser. With no
+  password it answers this computer only, and everything on the page can be changed.
+- **TESTS panel**: the standard test set (check, run, stop, finish a stopped run, compare two runs), question
+  downloads, switching machine sets, the one-time ssh line for memory and power, and updating, all from the page. Each
+  runs as a job on the server, so closing the tab does not stop it. Races and sweeps wait while one runs.
+- **mlx-serve** is recognised, and whether its drafter or MTP head is loaded is recorded with every run.
+- MANAGE MACHINES starts a machine's notes from what its server reports.
+- Windows: tested on every push; no line-ending conversion; this computer is kept awake during a methodology run on
+  Windows and Linux as on macOS.
 - **Testing methodology** ([METHODOLOGY.md](METHODOLOGY.md), `bun run methodology`): 18 numbered steps with every setting
   written out, run in order on one machine at a time, with the setup recorded and a `compare` that says which figures
   repeated. Steps are only ever added at the end: a test checks the list against its whole Git history.

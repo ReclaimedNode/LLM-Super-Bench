@@ -755,6 +755,11 @@ async function checkRow(row) {
     if (answer.ok) {
       row.address.value = answer.address;
       row.status.textContent = checkText(answer);
+      // A start on the notes from what the server says. The launch flags it cannot report are left to add.
+      if (row.notes.value.trim() === "") {
+        row.notes.value = [answer.engine, answer.modelFile, answer.quant, answer.build && answer.build !== answer.engine ? answer.build : null,
+          answer.contextPerSlot ? `context ${answer.contextPerSlot}` : null, answer.slots ? `${answer.slots} at once` : null].filter(Boolean).join(", ").slice(0, 240) + "; launch flags: ";
+      }
       return answer;
     }
     row.status.className = "row-status bad";
@@ -796,7 +801,7 @@ function createSlot(lane, n) {
     node,
     name: field(`Machine ${n} name, e.g. Mac Studio`, lane?.label, `Machine ${n} name`),
     address: field("Address, e.g. http://192.168.1.50:8000", lane?.baseUrl, `Machine ${n} address`),
-    notes: field("Notes: how it was started (optional)", lane?.notes, `Notes about how machine ${n} was started`),
+    notes: field("Notes: how it was started (filled in from the server; add its launch flags)", lane?.notes, `Notes about how machine ${n} was started`),
     engine: field("Engine (optional: only if it is not detected, e.g. TensorFold)", lane?.engine, `Inference engine of machine ${n}`),
     watts: field("Average watts under load (optional, for speed per watt)", lane?.watts ?? "", `Average watts machine ${n} draws under load`),
     slots: field("Streams at once (blank: ask the machine)", lane?.slots ?? "", `Streams machine ${n} runs at once`),

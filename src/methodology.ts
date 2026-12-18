@@ -186,7 +186,7 @@ export function missingFor(step: Step, has: { file: (f: string) => boolean; prog
   return step.needs.flatMap((n) => {
     if (n.includes("/") ? has.file(n) : n.startsWith("a second machine") ? has.router : has.program(n)) return [];
     const suite = /^quality\/([\w-]+)\/data\.jsonl$/.exec(n)?.[1];
-    if (suite) return [`${step.id} needs its questions: bun run quality:fetch ${suite}`];
+    if (suite) return [`${step.id} needs its questions: press DOWNLOAD under TESTS on the page, or run bun run quality:fetch ${suite}`];
     if (n.startsWith("a second machine")) return [`${step.id} needs the router's name: --router "<its name in race.config.json>"`];
     return [`${step.id} needs ${n}, which was not found (see README.md)`];
   });
@@ -277,7 +277,7 @@ async function execute(o: RunOptions): Promise<number> {
   const lane = pinned.lanes[Number(laneId.slice(5))]!;
 
   // ---- everything that can be known before the first request
-  const sourceText = await readFile(resolve(PROJECT_ROOT, file.pinned.promptFile), "utf8");
+  const sourceText = (await readFile(resolve(PROJECT_ROOT, file.pinned.promptFile), "utf8")).replace(/\r\n/g, "\n");
   const stop: string[] = [];
   const warn: string[] = [];
   for (const s of o.plan) {
@@ -329,7 +329,7 @@ async function execute(o: RunOptions): Promise<number> {
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
   // A Mac left alone goes to sleep in the middle of a run, and that looks like a slow server. This ends when we do.
-  if (process.platform === "darwin") Bun.spawn(["caffeinate", "-i", "-w", String(process.pid)], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref();
+  keepAwake();
   try {
     const left = o.plan.filter((s) => record.steps.find((r) => r.id === s.id)?.status !== "done");
     for (const [n, step] of left.entries()) {
@@ -379,6 +379,32 @@ async function execute(o: RunOptions): Promise<number> {
   const all = record.plan.every((id) => record.steps.find((r) => r.id === id)?.status === "done");
   if (!all) console.log("Not every step finished. Carry on with:  bun run methodology resume");
   return all ? 0 : 1;
+}
+
+/**
+ * Keeps this computer from sleeping until the run ends: caffeinate on macOS, systemd-inhibit on Linux, and on Windows
+ * the power request PowerShell can make. Each ends by itself when this process does. Where none is there, the run
+ * still goes ahead, and the computer's own sleep setting decides.
+ */
+export function keepAwakeCommand(platform: string, pid: number): string[] | null {
+  if (platform === "darwin") return ["caffeinate", "-i", "-w", String(pid)];
+  if (platform === "linux") return Bun.which("systemd-inhibit") ? ["systemd-inhibit", "--what=idle:sleep", "--who=LLM-Super-Bench", "--why=A test is running", "--mode=block", "tail", `--pid=${pid}`, "-f", "/dev/null"] : null;
+  if (platform === "win32") {
+    // ES_CONTINUOUS | ES_SYSTEM_REQUIRED, held while this process lives.
+    const script = `$s='[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);';$k=Add-Type -MemberDefinition $s -Name P -Namespace W -PassThru;$k::SetThreadExecutionState(0x80000001)|Out-Null;Wait-Process -Id ${pid}`;
+    return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script];
+  }
+  return null;
+}
+
+function keepAwake(): void {
+  const argv = keepAwakeCommand(process.platform, process.pid);
+  if (!argv) return;
+  try {
+    Bun.spawn(argv, { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).unref();
+  } catch {
+    /* not there: the computer's own sleep setting decides */
+  }
 }
 
 // ------------------------------------------------------------------ comparing two runs

@@ -217,5 +217,6 @@ export async function loadPromptSource(config: RaceConfig): Promise<string> {
   if (!(await file.exists())) {
     throw new Error(`Prompt file not found: ${path}. Drop a text file in prompts/ and set promptFile in race.config.json.`);
   }
-  return await file.text();
+  // A text saved on Windows has \r\n line endings: the same prompt on every system means \n.
+  return (await file.text()).replace(/\r\n/g, "\n");
 }

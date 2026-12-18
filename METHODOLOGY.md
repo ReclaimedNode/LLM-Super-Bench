@@ -14,6 +14,10 @@ bun run methodology compare results/methodology-<first>.json results/methodology
 bun run methodology list
 ```
 
+Everything here can also be done from the page: `bun start`, then **TESTS**. Pick the machine and the steps, press
+CHECK, then RUN. FINISH THIS RUN and COMPARE WITH work on the runs listed under EARLIER RUNS, and the questions M08 and
+M10 need are a DOWNLOAD button away. The page runs exactly the commands shown here and shows their output.
+
 ## The one rule: steps are only ever added
 
 - A step keeps its number and its exact command for good. New steps go at the end with the next number.
