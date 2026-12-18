@@ -89,6 +89,17 @@ test("opening the browser and staying awake, on each system", () => {
   expect(keepAwakeCommand("freebsd", 7)).toBeNull();
 });
 
+test("a server that only looks like vLLM is not called vLLM in its build when the config names its engine", () => {
+  // An mlx-serve from before it named itself: max_model_len like vLLM, no owned_by, no /version.
+  const listing = { data: [{ id: "DeepSeek-V4.1-Flash-1214", max_model_len: 262144 }] };
+  const answers = { props: null, slots: null, models: listing };
+  expect(readDetails({ label: "Mac", engine: "mlx-serve" }, "lane-0", answers)).toMatchObject({ engine: "mlx-serve", build: null });
+  expect(readDetails({ label: "Mac", engine: "mlx-serve" }, "lane-0", { ...answers, version: { version: "0.4.1" } })).toMatchObject({ engine: "mlx-serve", build: "0.4.1" });
+  // With nothing typed it is still read as vLLM, and a typed "vllm" in any case keeps the label.
+  expect(readDetails({ label: "Box" }, "lane-0", answers)).toMatchObject({ engine: "vLLM", build: "vLLM" });
+  expect(readDetails({ label: "Box", engine: "vllm" }, "lane-0", { ...answers, version: { version: "0.11.0" } })).toMatchObject({ engine: "vllm", build: "vLLM 0.11.0" });
+});
+
 test("mlx-serve is named, and what it says about its drafter goes into the setup", () => {
   const listing = { data: [{ id: "DeepSeek-V4.1-Flash-1214-MLX-256GB", owned_by: "mlx-serve", max_model_len: 262144, input_modalities: ["text", "image"], meta: { drafter_loaded: false, mtp_loaded: false, kv_quant: "off" } }] };
   const d = readDetails({ label: "Mac", baseUrl: "http://x", model: "m" }, "lane-0", { props: null, slots: null, models: listing });

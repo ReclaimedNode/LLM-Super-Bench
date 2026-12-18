@@ -584,7 +584,9 @@ async function handleTools(req: Request, url: URL): Promise<Response> {
     if (record === null) return Response.json({ error: "Pick a run to share." }, { status: 400 });
     if (hardware === null || hardware.trim().length < 3) return Response.json({ error: "Say what the machine is, for example: Mac Studio M3 Ultra, 512 GB." }, { status: 400 });
     if (notes === null) return Response.json({ error: "The notes can be at most 500 characters." }, { status: 400 });
-    const p = await prepareSubmission({ record, hardware, notes });
+    const launchNotes = body.launchNotes === undefined || body.launchNotes === "" ? undefined : typeof body.launchNotes === "string" && body.launchNotes.length <= 2000 && !/[\u0000-\u0008\u000b-\u001f]/.test(body.launchNotes) ? body.launchNotes : null;
+    if (launchNotes === null) return Response.json({ error: "The launch notes can be at most 2000 characters." }, { status: 400 });
+    const p = await prepareSubmission({ record, hardware, notes, launchNotes });
     return Response.json({ ok: p.ok, name: p.name, bytes: p.bytes, url: p.url, lines: p.lines });
   }
 

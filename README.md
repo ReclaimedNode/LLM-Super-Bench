@@ -628,7 +628,8 @@ Runs of the [standard test set](METHODOLOGY.md) from anyone's machines are kept 
 your own step, signed in as yourself, so the tool holds no key or login. Before the file is written, the machine's own
 name is replaced by the hardware name you typed, and network addresses, local host names, home folders, logins and API
 keys are masked, along with every web address in the launch notes. The start of each answer in a quality run is left
-out. The launch notes are shown as they will be published. The file is plain text, so look it over.
+out. The launch notes are shown as they will be published; to publish different ones, fill in the launch notes box, or
+pass `--launch-notes "..."`. The file is plain text, so look it over.
 
 The file is then checked by the same code the results repository uses (`public/submission-check.js`), so anything it
 would refuse is said before you send it. There a script checks it again and a maintainer looks at it before it is

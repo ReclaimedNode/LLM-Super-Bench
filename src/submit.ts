@@ -4,6 +4,7 @@
  *
  *   bun run submit --hardware "Mac Studio M3 Ultra, 512 GB"                         the newest run
  *   bun run submit results/methodology-<time>.json --hardware "4x CMP 170HX" --open  that run; then open GitHub
+ *   bun run submit --hardware "..." --launch-notes "llama-server -c 131072 -np 4"   publish these launch notes, not the machine's own
  *
  * Nothing is sent from here. This writes results/submission-<time>.json, says what is in it, and gives the address of
  * the form on GitHub where you attach it yourself, signed in as yourself. So no key or login of yours is in the tool.
@@ -87,6 +88,8 @@ export interface BuildOptions {
   read: (name: string) => Promise<unknown>;
   hardware: string;
   notes?: string;
+  /** Launch notes to publish in place of the machine's own, for when those say more than should be public. */
+  launchNotes?: string;
   now?: Date;
 }
 
@@ -109,7 +112,10 @@ export async function buildSubmission(o: BuildOptions): Promise<Built> {
     if (out !== named) masked++;
     return out;
   };
+  const launchNotes = o.launchNotes?.trim();
   const walk = (value: unknown, key?: string): unknown => {
+    // Every result carries the machine's setup, so the replacement goes in each of them, not only in the record.
+    if (launchNotes && key === "setup" && value !== null && typeof value === "object" && !Array.isArray(value)) value = { ...value, notes: launchNotes };
     if (typeof value === "string") return clean(value, key === "notes");
     if (Array.isArray(value)) return value.map((v) => walk(v));
     if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), walk(v, k)]));
@@ -169,13 +175,13 @@ export interface Prepared {
 }
 
 /** Builds, checks and saves the submission for one methodology record in results/. */
-export async function prepare(o: { record: string; hardware: string; notes?: string; dir?: string; now?: Date }): Promise<Prepared> {
+export async function prepare(o: { record: string; hardware: string; notes?: string; launchNotes?: string; dir?: string; now?: Date }): Promise<Prepared> {
   const dir = o.dir ?? RESULTS;
   const nothing = (error: string): Prepared => ({ ok: false, name: null, bytes: 0, url: null, masked: 0, notes: null, check: { errors: [error], warnings: [], summary: null }, lines: [error] });
   if (!RECORD_NAME.test(o.record)) return nothing("Pick a methodology run.");
   const record = (await readFile(resolve(dir, o.record), "utf8").then((t) => JSON.parse(t) as MethodologyRecord).catch(() => null));
   if (!record || record.format !== RECORD_FORMAT) return nothing("That methodology run could not be read.");
-  const built = await buildSubmission({ record, hardware: o.hardware, notes: o.notes, now: o.now, read: (name) => readFile(resolve(dir, name), "utf8").then((t) => JSON.parse(t) as unknown).catch(() => null) });
+  const built = await buildSubmission({ record, hardware: o.hardware, notes: o.notes, launchNotes: o.launchNotes, now: o.now, read: (name) => readFile(resolve(dir, name), "utf8").then((t) => JSON.parse(t) as unknown).catch(() => null) });
   const text = JSON.stringify(built.bundle, null, 1) + "\n";
   const bytes = Buffer.byteLength(text);
   const check = checkSubmission(built.bundle);
@@ -205,13 +211,13 @@ export async function prepare(o: { record: string; hardware: string; notes?: str
 async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   const given = argv[0] && !argv[0].startsWith("--") ? argv.shift()! : null;
-  const o = readOptions(argv, { hardware: "text", notes: "text", open: "flag" });
+  const o = readOptions(argv, { hardware: "text", notes: "text", "launch-notes": "text", open: "flag" });
   if (!o.ok) { console.error(o.error); return 2; }
   if (typeof o.values.hardware !== "string") { console.error('Say what the machine is: --hardware "Mac Studio M3 Ultra, 512 GB". It is published in place of the machine\'s own name.'); return 2; }
   const names = (await readdir(RESULTS).catch(() => [] as string[])).filter((n) => RECORD_NAME.test(n)).sort();
   const record = given ? given.replace(/\\/g, "/").split("/").pop()! : names.at(-1);
   if (!record) { console.error("No methodology run yet. Run one first: bun run methodology run --machine \"<name>\" (or RUN under TESTS on the page)."); return 1; }
-  const p = await prepare({ record, hardware: o.values.hardware, notes: o.values.notes as string | undefined });
+  const p = await prepare({ record, hardware: o.values.hardware, notes: o.values.notes as string | undefined, launchNotes: o.values["launch-notes"] as string | undefined });
   for (const line of p.lines) (p.ok ? console.log : console.error)(line);
   if (!p.ok) return 1;
   console.log(`\nWritten: results/${p.name} (${(p.bytes / 1024).toFixed(0)} KB). Look it over: it is plain text.`);

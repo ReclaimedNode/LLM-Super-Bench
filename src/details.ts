@@ -366,13 +366,17 @@ export function readDetails(
   const version = str(obj(answers.version)?.version);
   const onOff = (v: unknown) => (v === true ? "on" : v === false ? "off" : "not reported");
   const mlxServeBuild = mlxServe ? `mlx-serve; drafter ${onOff(meta?.drafter_loaded)}, MTP ${onOff(meta?.mtp_loaded)}, KV cache ${str(meta?.kv_quant) ?? "not reported"}` : null;
-  const build = str(props?.build_info) ?? mlxServeBuild ?? (vllm ? (version ? `vLLM ${version}` : "vLLM") : null);
   const maxSeqs = answers.metrics ? /max_num_seqs="(\d+)"/.exec(answers.metrics) : null;
   const metricSlots = maxSeqs && Number(maxSeqs[1]) > 0 ? Number(maxSeqs[1]) : null;
 
   const listed = Array.isArray(obj(answers.models)?.data) ? (obj(answers.models)!.data as unknown[]) : null;
   const other = readEngine(str(first?.id), first, { models: listed, configuredModel: lane.model ?? null, ...(answers.extra ?? {}) });
   const engine = lane.engine ?? (mlxServe ? "mlx-serve" : tensorfold ? "TensorFold" : props !== null && (props.model_path !== undefined || props.build_info !== undefined) ? "llama.cpp" : vllm ? "vLLM" : other.engine);
+  // "vLLM" here is a reading of the model list (max_model_len), which other servers copy. When the config names another
+  // engine, the build must not contradict it: a run was once recorded as engine mlx-serve, build vLLM. Its version, if
+  // it gave one, is still its own.
+  const reallyVllm = vllm && /vllm/i.test(engine ?? "");
+  const build = str(props?.build_info) ?? mlxServeBuild ?? (reallyVllm ? (version ? `vLLM ${version}` : "vLLM") : vllm && version ? version : null);
 
   const modalities = obj(props?.modalities);
   const inputs = Array.isArray(first?.input_modalities) ? (first!.input_modalities as unknown[]) : null;

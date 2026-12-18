@@ -83,6 +83,15 @@ describe("the submission file", () => {
     expect(check.warnings.join(" ")).toContain("M09");
   });
 
+  test("launch notes given at the time replace the machine's own everywhere, and are masked like them", async () => {
+    const { bundle } = await buildSubmission({ record: record(), hardware: "Mac Studio M3 Ultra, 512 GB", launchNotes: "llama-server -c 131072 -np 4 --host 10.0.0.9", read: async (n) => files[n] ?? null });
+    const want = "llama-server -c 131072 -np 4 --host x.x.x.x";
+    expect(bundle.record.setup?.notes).toBe(want);
+    expect((bundle.files["run-sweep-2026-12-17T10-00-00-000Z.json"] as ReturnType<typeof runFile>).machines[0]!.setup.notes).toBe(want);
+    expect(JSON.stringify(bundle)).not.toContain("models/Qwen4");
+    expect(checkSubmission(bundle).errors).toEqual([]);
+  });
+
   test("a router's name is replaced too, the longer name first", async () => {
     const { bundle } = await build({ machine: "studio", router: "studio router" });
     expect(bundle.record.router).toBe("Router");

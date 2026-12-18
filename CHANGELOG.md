@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A machine whose config names its engine is no longer given the build "vLLM" because its model list looks like
+  vLLM's. Sharing a run can publish launch notes typed at the time in place of the machine's own (`--launch-notes`).
 - **Share a run** (`bun run submit`, or SHARE THESE RESULTS under TESTS): one file of a methodology run for the public
   results at [LLM-SUPERBENCH-RESULTS](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS). The machine's name
   becomes the hardware name you type, and addresses, host names, home folders, logins and keys are masked. Nothing is

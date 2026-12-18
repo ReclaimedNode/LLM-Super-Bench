@@ -10,7 +10,7 @@ const el = {
   ssh: $("tools-ssh"), sshBox: $("tools-ssh-box"), sshNote: $("tools-ssh-note"), sshLines: $("tools-ssh-lines"), sshCopy: $("tools-ssh-copy"),
   runsRow: $("tools-runs-row"), runA: $("tools-run-a"), runB: $("tools-run-b"), resume: $("tools-resume"), compare: $("tools-compare"),
   update: $("tools-update"), status: $("tools-status"), log: $("tools-log"),
-  shareRow: $("tools-share-row"), hardware: $("tools-hardware"), shareNotes: $("tools-share-notes"), share: $("tools-share"),
+  shareRow: $("tools-share-row"), hardware: $("tools-hardware"), shareNotes: $("tools-share-notes"), shareLaunch: $("tools-share-launch"), share: $("tools-share"),
   shareBox: $("tools-share-box"), shareLines: $("tools-share-lines"), shareFile: $("tools-share-file"), shareOpen: $("tools-share-open"),
 };
 
@@ -201,7 +201,7 @@ el.share.addEventListener("click", async () => {
   }
   remember();
   try {
-    const p = await post("/api/tools/submit", { record: el.runA.value, hardware: el.hardware.value.trim(), notes: el.shareNotes.value.trim() });
+    const p = await post("/api/tools/submit", { record: el.runA.value, hardware: el.hardware.value.trim(), notes: el.shareNotes.value.trim(), launchNotes: el.shareLaunch.value.trim() });
     el.shareLines.textContent = p.lines.join("\n");
     el.shareBox.hidden = false;
     el.shareFile.hidden = el.shareOpen.hidden = !p.ok;
