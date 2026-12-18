@@ -67,7 +67,7 @@ describe("MMMU-Pro", () => {
   });
   test("questions carry the pictures as files and score like MMLU-Pro", () => {
     const [q] = mmmuProQuestions([mmmuProRow(raw, 0)!], null, "/data/mmmu");
-    expect(q!.images).toEqual(["/data/mmmu/images/0_2.jpg", "/data/mmmu/images/0_1.png"]);
+    expect(q!.images).toEqual([join("/data/mmmu", "images", "0_2.jpg"), join("/data/mmmu", "images", "0_1.png")]);
     expect(q!.prompt).toContain("B. Fall");
     expect(q!.check("The answer is (B)")).toMatchObject({ strict: true });
     expect(q!.check("The answer is (A)")).toMatchObject({ strict: false });

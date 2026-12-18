@@ -23,7 +23,7 @@
  * and reported. The browser does no timing at all.
  */
 
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import { PROJECT_ROOT } from "../config.ts";
 import {
   CLIP_SEED,
@@ -522,7 +522,7 @@ export function resolveShowMedia(relativePath: string): { path: string; contentT
   if (decoded === "" || decoded.includes("\0")) return null;
 
   const wanted = resolve(SHOW_RESULTS_ROOT, decoded);
-  if (!wanted.startsWith(`${SHOW_RESULTS_ROOT}/`)) return null;
+  if (!wanted.startsWith(`${SHOW_RESULTS_ROOT}${sep}`)) return null;
 
   const ext = wanted.slice(wanted.lastIndexOf(".") + 1).toLowerCase();
   const contentType = MEDIA_TYPES[ext];

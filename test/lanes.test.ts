@@ -455,7 +455,8 @@ describe("status", () => {
  * produced, character for character -- because this flag exists to be used on
  * camera, and a flag that quietly moves something else is worse than no flag.
  */
-describe("starting the lanes on a named model", () => {
+// `bun run lanes` starts mlx_lm servers on Macs over ssh, from a Mac or Linux computer whose home folder layout matches.
+describe.skipIf(process.platform === "win32")("starting the lanes on a named model", () => {
   /** The start command a given model id produces. Neither lane's differs by host. */
   function expectedStart(modelId: string): string {
     return startServerCommand({

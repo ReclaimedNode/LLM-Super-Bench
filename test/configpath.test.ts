@@ -13,6 +13,6 @@ describe("RACE_CONFIG", () => {
   });
 
   test("an absolute path is used as given", () => {
-    expect(configPathFrom({ RACE_CONFIG: "/tmp/other.json" })).toBe("/tmp/other.json");
+    expect(configPathFrom({ RACE_CONFIG: resolve("/tmp/other.json") })).toBe(resolve("/tmp/other.json"));
   });
 });

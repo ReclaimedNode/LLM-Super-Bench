@@ -14,6 +14,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { validateBenchConfig } from "../src/bench/config.ts";
 import {
   DRAW_MODELS,
@@ -246,7 +247,7 @@ describe("naming things", () => {
 
   test("each lane's picture sits under this run's folder, named after the lane", () => {
     const path = localDrawPath(STAMP, "M5 Ultra 256GB");
-    expect(path.endsWith(`results/draw/${STAMP}/m5-ultra-256gb.png`)).toBe(true);
+    expect(path.endsWith(join("results", "draw", STAMP, "m5-ultra-256gb.png"))).toBe(true);
   });
 
   test("the machine writes into a folder of its own, under the home directory", () => {

@@ -335,7 +335,7 @@ describe("what one machine is asked to run", () => {
 describe("naming things", () => {
   test("each lane's clip sits under this run's folder, named after the lane", () => {
     const path = localClipPath(STAMP, "M5 Ultra 256GB");
-    expect(path.endsWith(`results/clip/${STAMP}/m5-ultra-256gb.mp4`)).toBe(true);
+    expect(path.endsWith(join("results", "clip", STAMP, "m5-ultra-256gb.mp4"))).toBe(true);
   });
 
   test("the machine writes into a folder of its own, under the home directory", () => {

@@ -9,6 +9,12 @@ afterAll(async () => {
   for (const r of roots) await rm(r, { recursive: true, force: true });
 });
 
+// Git on Windows changes line endings on checkout unless told not to (the repository itself has .gitattributes for
+// that). Passed through the environment, so every git these tests start, runGit's included, sees it.
+process.env.GIT_CONFIG_COUNT = "1";
+process.env.GIT_CONFIG_KEY_0 = "core.autocrlf";
+process.env.GIT_CONFIG_VALUE_0 = "false";
+
 async function sh(cwd: string, ...args: string[]): Promise<string> {
   const r = await runGit(args, cwd);
   if (r.code !== 0) throw new Error(`git ${args.join(" ")}: ${r.err}`);
