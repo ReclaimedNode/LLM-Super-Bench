@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { downloadHf, parquetHelperCommand } from "../../src/quality/fetch.ts";
 import { parseQualityArgs, buildQualityFile, formatTable } from "../../src/quality/cli.ts";
 import { HLE_SYSTEM_PROMPT, hleQuestions, hleRow, judgePrompt } from "../../src/quality/hle.ts";
@@ -67,7 +67,7 @@ describe("MMMU-Pro", () => {
   });
   test("questions carry the pictures as files and score like MMLU-Pro", () => {
     const [q] = mmmuProQuestions([mmmuProRow(raw, 0)!], null, "/data/mmmu");
-    expect(q!.images).toEqual([join("/data/mmmu", "images", "0_2.jpg"), join("/data/mmmu", "images", "0_1.png")]);
+    expect(q!.images).toEqual([resolve("/data/mmmu", "images", "0_2.jpg"), resolve("/data/mmmu", "images", "0_1.png")]);
     expect(q!.prompt).toContain("B. Fall");
     expect(q!.check("The answer is (B)")).toMatchObject({ strict: true });
     expect(q!.check("The answer is (A)")).toMatchObject({ strict: false });

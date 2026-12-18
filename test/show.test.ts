@@ -14,6 +14,7 @@
  * real hardware on demand.
  */
 
+import { sep } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { validateBenchConfig } from "../src/bench/config.ts";
 import {
@@ -581,7 +582,7 @@ describe("which files may be served", () => {
     expect(resolveShowMedia(url.slice("/media/".length))?.path).toBe(
       showMediaPath(STAMP, "M3 Ultra 512GB", "png"),
     );
-    expect(showMediaPath(STAMP, "M3 Ultra 512GB", "png").startsWith(`${SHOW_RESULTS_ROOT}/`)).toBe(true);
+    expect(showMediaPath(STAMP, "M3 Ultra 512GB", "png").startsWith(`${SHOW_RESULTS_ROOT}${sep}`)).toBe(true);
   });
 });
 
