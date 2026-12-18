@@ -206,7 +206,7 @@ el.share.addEventListener("click", async () => {
     el.shareBox.hidden = false;
     el.shareFile.hidden = el.shareOpen.hidden = !p.ok;
     el.status.className = p.ok ? "control-note" : "control-note bad";
-    el.status.textContent = p.ok ? `The file is ready (${Math.round(p.bytes / 1024)} KB). Read what it holds below, then save it and open the form.` : "This run cannot be shared yet. The lines below say why.";
+    el.status.textContent = p.ok ? `The file is ready (${Math.round(p.bytes / 1024)} KB). Read what it holds, then save it and open the form.` : "This run cannot be shared yet. The lines below say why.";
     if (p.ok) {
       el.shareFile.href = `/api/tools/submission/${encodeURIComponent(p.name)}`;
       el.shareFile.setAttribute("download", p.name);
