@@ -613,7 +613,8 @@ On the results page, **ADD ANOTHER RUN FILE** loads a file someone else sent and
 
 ### Send your results to the public table
 
-Runs of the [standard test set](METHODOLOGY.md) from anyone's machines are kept side by side at
+Runs of the [standard test set](METHODOLOGY.md) from anyone's machines are ranked and compared on the
+**[leaderboard at bench.reclaimednode.com](https://bench.reclaimednode.com/)**, and kept at
 [LLM-SUPERBENCH-RESULTS](https://github.com/ReclaimedNode/LLM-SUPERBENCH-RESULTS). To add yours:
 
 1. Finish a methodology run (RUN under TESTS, or `bun run methodology run`).
