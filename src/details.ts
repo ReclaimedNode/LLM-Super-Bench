@@ -330,7 +330,7 @@ export function readEngine(modelId: string | null, first: Record<string, unknown
 
 /** Reads the three answers into one record. Pure, so it can be tested without a server. */
 export function readDetails(
-  lane: Pick<LaneConfig, "label" | "slots" | "notes" | "engine"> & Partial<Pick<LaneConfig, "model">>,
+  lane: Pick<LaneConfig, "label" | "slots" | "notes" | "engine" | "quant"> & Partial<Pick<LaneConfig, "model">>,
   laneId: string,
   answers: {
     props: unknown | null;
@@ -378,6 +378,12 @@ export function readDetails(
   const reallyVllm = vllm && /vllm/i.test(engine ?? "");
   const build = str(props?.build_info) ?? mlxServeBuild ?? (reallyVllm ? (version ? `vLLM ${version}` : "vLLM") : vllm && version ? version : null);
 
+  // Other servers answer Ollama's own addresses so that Ollama's clients work with them. TensorFold does, and says its
+  // own version there: runs on it were once recorded as engine TensorFold, build "Ollama 1.4.2".
+  const borrowed = other.engine === "Ollama" && !/ollama/i.test(engine ?? "");
+  const tensorfoldVersion = tensorfold ? str(obj(answers.extra?.health)?.version) ?? str(obj(answers.extra?.ollamaVersion)?.version) : null;
+  const otherBuild = tensorfoldVersion !== null ? `TensorFold ${tensorfoldVersion}` : borrowed ? null : other.build;
+
   const modalities = obj(props?.modalities);
   const inputs = Array.isArray(first?.input_modalities) ? (first!.input_modalities as unknown[]) : null;
   const vision = typeof modalities?.vision === "boolean" ? modalities.vision : inputs ? inputs.includes("image") : null;
@@ -400,8 +406,8 @@ export function readDetails(
     reachable: answers.props !== null || answers.slots !== null || answers.models !== null || other.engine !== null,
     engine,
     modelFile: modelFile ?? other.modelFile,
-    quant: quantOf(modelFile) ?? other.quant ?? quantOf(other.modelFile),
-    build: build ?? other.build,
+    quant: lane.quant ?? quantOf(modelFile) ?? other.quant ?? quantOf(other.modelFile),
+    build: build ?? otherBuild,
     slots: capacity.slots ?? metricSlots ?? other.slots,
     slotsSource: capacity.slots === null && (metricSlots !== null || other.slots !== null) ? "server" : capacity.source,
     contextPerSlot: contextPerSlot ?? other.context,

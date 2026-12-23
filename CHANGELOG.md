@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **GPU power and heat on a DGX Spark** are read. Its GPU shares the computer's memory and answers `[N/A]` for its own,
+  and the whole line was dropped for it.
+- **One server across several computers** (`alsoWatch`): memory, power and heat are read on each and given together.
+- TensorFold's build is its own version. It answers Ollama's address too, and was recorded as "Ollama 1.4.2". No server
+  that is not Ollama is given Ollama's build now.
+- The wait for an idle server before each methodology step works on TensorFold, from its `/metrics`.
+- **Compression** can be typed in for a server that does not report it (MANAGE MACHINES, or `quant` in the config).
+- The agent test says its waits are totals over the turns. No step, prompt or timing changed in any of these.
 - A machine whose config names its engine is no longer given the build "vLLM" because its model list looks like
   vLLM's. Sharing a run can publish launch notes typed at the time in place of the machine's own (`--launch-notes`).
 - **Share a run** (`bun run submit`, or SHARE THESE RESULTS under TESTS): one file of a methodology run for the public

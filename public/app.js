@@ -803,6 +803,7 @@ function createSlot(lane, n) {
     address: field("Address, e.g. http://192.168.1.50:8000", lane?.baseUrl, `Machine ${n} address`),
     notes: field("Notes: how it was started (filled in from the server; add its launch flags)", lane?.notes, `Notes about how machine ${n} was started`),
     engine: field("Engine (optional: only if it is not detected, e.g. TensorFold)", lane?.engine, `Inference engine of machine ${n}`),
+    quant: field("Compression (optional: only if it is not detected, e.g. EXL3 2.92 bpw)", lane?.quant, `Compression of the model on machine ${n}`),
     watts: field("Average watts under load (optional, for speed per watt)", lane?.watts ?? "", `Average watts machine ${n} draws under load`),
     slots: field("Streams at once (blank: ask the machine)", lane?.slots ?? "", `Streams machine ${n} runs at once`),
     status: document.createElement("p"),
@@ -810,7 +811,7 @@ function createSlot(lane, n) {
   row.status.className = "row-status";
   // Asked as soon as the address is entered, not when saving.
   row.address.addEventListener("change", () => checkRow(row));
-  node.append(row.name, row.address, row.notes, row.engine, row.watts, row.slots, row.status);
+  node.append(row.name, row.address, row.notes, row.engine, row.quant, row.watts, row.slots, row.status);
   el.editorRows.append(node);
   return row;
 }
@@ -866,6 +867,7 @@ async function saveEditor() {
     baseUrl: r.address.value.trim(),
     notes: r.notes.value.trim(),
     engine: r.engine.value.trim(),
+    quant: r.quant.value.trim(),
     watts: r.watts.value.trim() === "" ? null : Number(r.watts.value.trim()),
     slots: slotsOf(r),
   }));
@@ -875,13 +877,13 @@ async function saveEditor() {
     savedLanes.slice(1, editorSlots.length).forEach((l, i) => {
       const row = editorSlots[i + 1];
       if (row && row.status.textContent.startsWith("Answered")) {
-        lanes.push({ label: l.label, baseUrl: l.baseUrl, notes: l.notes ?? "", engine: l.engine ?? "", watts: l.watts ?? null, slots: l.slots ?? null });
+        lanes.push({ label: l.label, baseUrl: l.baseUrl, notes: l.notes ?? "", engine: l.engine ?? "", quant: l.quant ?? "", watts: l.watts ?? null, slots: l.slots ?? null });
       }
     });
   }
   // Machines past the rows shown here (added in race.config.json or with bun run lanes) are kept as they are.
   for (const l of savedLanes.slice(editorSlots.length)) {
-    lanes.push({ label: l.label, baseUrl: l.baseUrl, notes: l.notes ?? "", engine: l.engine ?? "", watts: l.watts ?? null, slots: l.slots ?? null });
+    lanes.push({ label: l.label, baseUrl: l.baseUrl, notes: l.notes ?? "", engine: l.engine ?? "", quant: l.quant ?? "", watts: l.watts ?? null, slots: l.slots ?? null });
   }
   setEditorBusy(true);
   el.editorStatus.textContent = "Asking every machine, then saving...";
@@ -934,7 +936,7 @@ function detailRows(m) {
   return [
     ["Engine", m.engine ?? "not reported (type it in under Manage machines)"],
     ["Model file", m.modelFile ?? "not reported"],
-    ["Quantization", m.quant ? `${m.quant} (from the file name)` : "not in the file name"],
+    ["Quantization", m.quant ? m.quant : "not in the file name"],
     ["Size", parameters ?? "not reported"],
     ["Server build", m.build ?? "not reported"],
     ["Slots", m.slots === null ? "not reported" : `${m.slots}${slotNote}`],
@@ -1433,7 +1435,7 @@ const SWEEP_COLUMNS = ["SIZE", "STREAMS", "MACHINE", "FIRST WORD (s)", "FIRST AN
 function memoryCell(m) {
   if (!m) return "--";
   const part = (used, total) => `${used.toFixed(1)}/${total.toFixed(0)} GB`;
-  const host = `host ${part(m.hostPeakGb, m.hostTotalGb)}`;
+  const host = `host ${part(m.hostPeakGb, m.hostTotalGb)}${m.hostPeaksGb ? ` (${m.hostPeaksGb.map((v) => v.toFixed(1)).join(" + ")})` : ""}`;
   return [
     host,
     m.gpuPeakGb === null || m.gpuPeakGb === undefined ? null : `GPU ${part(m.gpuPeakGb, m.gpuTotalGb)}`,

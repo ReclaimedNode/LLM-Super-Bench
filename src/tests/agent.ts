@@ -127,7 +127,7 @@ export function agentResult(lanes: { laneId: string; label: string }[], samples:
   };
   if (args.turns > 1) {
     charts.push({
-      type: "bar", title: `Waiting over turns 2 to ${args.turns}`, note: "Seconds an agent spends waiting for first words in one conversation. Lower is better.", unit: "seconds", digits: 1,
+      type: "bar", title: `Waiting over turns 2 to ${args.turns}`, note: "Seconds an agent spends waiting for first words in one conversation, all those turns added up. Lower is better.", unit: "seconds", digits: 1,
       series: lanes.flatMap((l) => passes.map((p) => { const v = later(l.laneId, p); return { label: `${l.label}, ${p}`, points: [v === null ? null : { value: v }] }; })),
     });
   }
@@ -146,8 +146,8 @@ export function agentResult(lanes: { laneId: string; label: string }[], samples:
     const saved = 1 - warm / cold;
     summary.push(
       saved >= 0.2
-        ? `${l.label}: over turns 2 to ${args.turns} an agent waits ${sec(warm, 1)}s for first words with the cache, and ${sec(cold, 1)}s without it. The cache saves ${Math.round(saved * 100)}%.`
-        : `${l.label}: the prompt cache made little difference (${sec(warm, 1)}s over turns 2 to ${args.turns}, ${sec(cold, 1)}s without it). Check that prefix caching is on and large enough for ${args.agents} conversation${args.agents === 1 ? "" : "s"} of this length.`,
+        ? `${l.label}: over turns 2 to ${args.turns} an agent waits ${sec(warm, 1)}s in total for first words with the cache, and ${sec(cold, 1)}s in total without it. The cache saves ${Math.round(saved * 100)}%.`
+        : `${l.label}: the prompt cache made little difference (${sec(warm, 1)}s in total over turns 2 to ${args.turns}, ${sec(cold, 1)}s without it). Check that prefix caching is on and large enough for ${args.agents} conversation${args.agents === 1 ? "" : "s"} of this length.`,
     );
   }
   const rows = lanes.flatMap((l) => turns.map((t) => {

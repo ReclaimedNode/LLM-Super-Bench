@@ -94,6 +94,7 @@ function cleanMemory(m) {
     samples: Math.max(0, Math.floor(finite(m.samples) ?? 0)),
     hostPeakGb,
     hostTotalGb,
+    hostPeaksGb: Array.isArray(m.hostPeaksGb) && m.hostPeaksGb.length > 1 && m.hostPeaksGb.every((v) => finite(v) !== null) ? m.hostPeaksGb.slice(0, 16) : null,
     gpuPeakGb: gpu ? gpuPeakGb : null,
     gpuTotalGb: gpu ? gpuTotalGb : null,
     gpus: gpu ? Math.max(1, Math.floor(finite(m.gpus) ?? 1)) : 0,
@@ -110,7 +111,8 @@ const flat = (v) => (v === null ? null : { median: v, min: v, max: v });
 export function memoryText(m) {
   if (!m) return "";
   const part = (used, total) => `${used.toFixed(1)} of ${total.toFixed(1)} GB (${Math.round((used / total) * 100)}%)`;
-  const out = [`host ${part(m.hostPeakGb, m.hostTotalGb)}`];
+  const over = m.hostPeaksGb ? ` over ${m.hostPeaksGb.length} computers (${m.hostPeaksGb.map((v) => v.toFixed(1)).join(" + ")})` : "";
+  const out = [`host ${part(m.hostPeakGb, m.hostTotalGb)}${over}`];
   if (m.gpuPeakGb !== null) out.push(`GPU ${part(m.gpuPeakGb, m.gpuTotalGb)}${m.gpus > 1 ? ` over ${m.gpus} cards` : ""}`);
   if (m.gpuWattsAvg !== null && m.gpuWattsAvg !== undefined) out.push(`GPU ${m.gpuWattsAvg} W on average`);
   if (m.gpuTempPeakC !== null && m.gpuTempPeakC !== undefined) out.push(`${m.gpuTempPeakC} C at the hottest`);

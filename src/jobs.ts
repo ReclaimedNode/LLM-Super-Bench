@@ -158,21 +158,25 @@ export interface SshHelp {
 }
 
 /** The one-time setup that lets this computer read a machine's memory and power without a password. */
-export function sshHelp(lane: { baseUrl: string; ssh?: { host?: string; user?: string; sshPort?: number } }, o: { platform?: string; home?: string } = {}): SshHelp {
+export function sshHelp(lane: { baseUrl: string; ssh?: { host?: string; user?: string; sshPort?: number }; alsoWatch?: { host: string; user?: string; sshPort?: number }[] }, o: { platform?: string; home?: string } = {}): SshHelp {
   const platform = o.platform ?? process.platform;
   const home = o.home ?? homedir();
   const host = lane.ssh?.host ?? new URL(lane.baseUrl).hostname;
   const target = lane.ssh?.user ? `${lane.ssh.user}@${host}` : host;
-  const port = lane.ssh?.sshPort ? ` -p ${lane.ssh.sshPort}` : "";
+  const others = (lane.alsoWatch ?? []).map((c) => ({ host: c.host, user: c.user ?? lane.ssh?.user, sshPort: c.sshPort ?? lane.ssh?.sshPort }));
   const key = ["id_ed25519.pub", "id_ecdsa.pub", "id_rsa.pub"].find((k) => existsSync(join(home, ".ssh", k)));
   const windows = platform === "win32";
   const lines: string[] = [];
   if (!key) lines.push(windows ? `ssh-keygen -t ed25519 -f "$env:USERPROFILE\\.ssh\\id_ed25519" -N '""'` : `ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N ""`);
   const pub = key ?? "id_ed25519.pub";
   // Windows has no ssh-copy-id: the key is sent with ssh itself.
-  lines.push(windows
-    ? `type "$env:USERPROFILE\\.ssh\\${pub}" | ssh${port} ${target} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`
-    : `ssh-copy-id${port} -i ~/.ssh/${pub} ${target}`);
+  for (const c of [{ host, user: lane.ssh?.user, sshPort: lane.ssh?.sshPort }, ...others]) {
+    const to = c.user ? `${c.user}@${c.host}` : c.host;
+    const port = c.sshPort ? ` -p ${c.sshPort}` : "";
+    lines.push(windows
+      ? `type "$env:USERPROFILE\\.ssh\\${pub}" | ssh${port} ${to} "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"`
+      : `ssh-copy-id${port} -i ~/.ssh/${pub} ${to}`);
+  }
   return { target, lines, shell: windows ? "PowerShell" : "Terminal" };
 }
 

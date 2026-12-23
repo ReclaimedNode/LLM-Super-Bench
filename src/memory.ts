@@ -66,7 +66,8 @@ export function memoryScript(intervalSec: number = MEMORY_INTERVAL_SEC, maxSec: 
     "      ask() { nvidia-smi --query-gpu=$1 --format=csv,noheader,nounits 2>/dev/null; }",
     "      base=memory.used,memory.total,power.draw,temperature.gpu,clocks.sm",
     // The last field was renamed in newer drivers. nvidia-smi refuses the whole question over one unknown field, so try both, then do without.
-    "      { ask $base,clocks_throttle_reasons.active || ask $base,clocks_event_reasons.active || ask $base || ask memory.used,memory.total; } | grep -E '^ *[0-9]' | sed 's/^/GPU: /'",
+    // A GPU that shares the computer's memory (GB10 in a DGX Spark) answers [N/A] for its own, so a line may start with that and still carry power and heat.
+    "      { ask $base,clocks_throttle_reasons.active || ask $base,clocks_event_reasons.active || ask $base || ask memory.used,memory.total; } | grep -E '^ *([0-9]|\\[N/A\\]|\\[Not Supported\\])' | sed 's/^/GPU: /'",
     "    fi",
     '  elif [ "$os" = Darwin ]; then',
     '    echo "MemSize: $(sysctl -n hw.memsize)"',
@@ -93,15 +94,18 @@ export interface MemoryReading {
   hostUsedBytes: number;
   /** Null when the machine did not say. */
   swapUsedBytes: number | null;
-  /** One entry per card nvidia-smi listed. Empty when there is no nvidia-smi. */
+  /** One entry per card nvidia-smi listed, on every computer read together. Empty when there is no nvidia-smi. */
   gpus: GpuReading[];
+  /** Each computer's own memory, when one server runs across several and they were read together. */
+  hosts?: { usedBytes: number; totalBytes: number }[];
   /** What a Mac's GPU drew and how hot it was, from macmon. Absent without it. */
   macGpu?: { watts: number | null; tempC: number | null; clockMhz: number | null };
 }
 
 export interface GpuReading {
-  usedBytes: number;
-  totalBytes: number;
+  /** Null where the card has no memory of its own to report: it uses the computer's (a DGX Spark's GB10). */
+  usedBytes: number | null;
+  totalBytes: number | null;
   /** Absent where the card does not say. */
   watts?: number;
   tempC?: number;
@@ -117,15 +121,17 @@ function parseGpuLine(line: string): GpuReading | null {
   const m = /^GPU:\s*(.+)$/.exec(line);
   if (!m) return null;
   const f = m[1]!.split(",").map((x) => x.trim());
-  if (!/^\d+$/.test(f[0] ?? "") || !/^\d+$/.test(f[1] ?? "")) return null;
   const num = (x: string | undefined) => (x !== undefined && /^\d+(\.\d+)?$/.test(x) ? Number(x) : undefined);
   const watts = num(f[2]);
   const tempC = num(f[3]);
   const clockMhz = num(f[4]);
   const reasons = /^0x[0-9a-f]+$/i.test(f[5] ?? "") ? BigInt(f[5]!) : null;
+  const hasMemory = /^\d+$/.test(f[0] ?? "") && /^\d+$/.test(f[1] ?? "");
+  // A line that says nothing this reads is not a card's reading.
+  if (!hasMemory && watts === undefined && tempC === undefined && clockMhz === undefined) return null;
   return {
-    usedBytes: Number(f[0]) * MIB,
-    totalBytes: Number(f[1]) * MIB,
+    usedBytes: hasMemory ? Number(f[0]) * MIB : null,
+    totalBytes: hasMemory ? Number(f[1]) * MIB : null,
     ...(watts !== undefined ? { watts } : {}),
     ...(tempC !== undefined ? { tempC } : {}),
     ...(clockMhz !== undefined ? { clockMhz } : {}),
@@ -273,6 +279,32 @@ export function memoryLineReader(onReading: (reading: MemoryReading) => void, on
   };
 }
 
+/**
+ * Readings of several computers that serve one model together, taken at about the same moment, as one: memory added
+ * up, and every card in one list, so power is their total and heat is the hottest. A Mac's GPU becomes a card without
+ * memory of its own; one that does not say what it draws stays in the list, so the total is blank and not too low.
+ */
+export function combineReadings(parts: MemoryReading[]): MemoryReading {
+  if (parts.length === 1) return parts[0]!;
+  const sum = (pick: (r: MemoryReading) => number) => parts.reduce((n, r) => n + pick(r), 0);
+  const cardsOf = (r: MemoryReading): GpuReading[] => {
+    if (r.os !== "darwin") return r.gpus;
+    const g = r.macGpu;
+    return [{
+      usedBytes: null, totalBytes: null,
+      ...(g?.watts != null ? { watts: g.watts } : {}), ...(g?.tempC != null ? { tempC: g.tempC } : {}), ...(g?.clockMhz != null ? { clockMhz: g.clockMhz } : {}),
+    }];
+  };
+  return {
+    os: parts[0]!.os,
+    hostTotalBytes: sum((r) => r.hostTotalBytes),
+    hostUsedBytes: sum((r) => r.hostUsedBytes),
+    swapUsedBytes: parts.some((r) => r.swapUsedBytes === null) ? null : sum((r) => r.swapUsedBytes!),
+    gpus: parts.flatMap(cardsOf),
+    hosts: parts.map((r) => ({ usedBytes: r.hostUsedBytes, totalBytes: r.hostTotalBytes })),
+  };
+}
+
 // ------------------------------------------------------------------ peaks
 
 /** The most a machine used while one race (or one sweep cell) ran, in GB of 1024 x 1024 x 1024 bytes. */
@@ -281,7 +313,9 @@ export interface MemoryPeak {
   samples: number;
   hostPeakGb: number;
   hostTotalGb: number;
-  /** Every card together. Null on a machine with no nvidia-smi. */
+  /** Each computer's own peak, when one server runs across several. The two figures above are then all of them together. */
+  hostPeaksGb?: number[];
+  /** Every card together. Null on a machine with no nvidia-smi, or whose GPU uses the computer's own memory. */
   gpuPeakGb: number | null;
   gpuTotalGb: number | null;
   /** How many cards that is. */
@@ -302,10 +336,11 @@ const gb = (bytes: number): number => Math.round((bytes / BYTES_PER_GB) * 100) /
 
 export function peakOf(readings: MemoryReading[]): MemoryPeak | null {
   if (readings.length === 0) return null;
-  const withGpu = readings.filter((r) => r.gpus.length > 0);
+  const withGpu = readings.filter((r) => r.gpus.length > 0 && r.gpus.every((g) => g.usedBytes !== null && g.totalBytes !== null));
+  const computers = Math.max(...readings.map((r) => r.hosts?.length ?? 1));
   const swaps = readings.map((r) => r.swapUsedBytes).filter((v): v is number => v !== null);
-  const gpuUsed = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + g.usedBytes, 0);
-  const gpuTotal = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + g.totalBytes, 0);
+  const gpuUsed = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + (g.usedBytes ?? 0), 0);
+  const gpuTotal = (r: MemoryReading) => r.gpus.reduce((sum, g) => sum + (g.totalBytes ?? 0), 0);
   const heat = readings.map(heatOf).filter((h): h is Heat => h !== null);
   const watts = heat.map((h) => h.watts).filter((v): v is number => v !== null);
   const temps = heat.map((h) => h.tempC).filter((v): v is number => v !== null);
@@ -314,6 +349,7 @@ export function peakOf(readings: MemoryReading[]): MemoryPeak | null {
     samples: readings.length,
     hostPeakGb: gb(Math.max(...readings.map((r) => r.hostUsedBytes))),
     hostTotalGb: gb(Math.max(...readings.map((r) => r.hostTotalBytes))),
+    ...(computers > 1 ? { hostPeaksGb: Array.from({ length: computers }, (_, i) => gb(Math.max(...readings.map((r) => r.hosts?.[i]?.usedBytes ?? 0)))) } : {}),
     gpuPeakGb: withGpu.length > 0 ? gb(Math.max(...withGpu.map(gpuUsed))) : null,
     gpuTotalGb: withGpu.length > 0 ? gb(Math.max(...withGpu.map(gpuTotal))) : null,
     gpus: withGpu.length > 0 ? Math.max(...withGpu.map((r) => r.gpus.length)) : 0,
@@ -332,6 +368,7 @@ export function mergePeaks(peaks: (MemoryPeak | null | undefined)[]): MemoryPeak
   const wattsSamples = powered.reduce((sum, p) => sum + p.wattsSamples!, 0);
   const temps = real.map((p) => p.gpuTempPeakC).filter((v): v is number => v !== undefined);
   const slowed = real.map((p) => p.slowedSamples).filter((v): v is number => v !== undefined);
+  const each = real.map((p) => p.hostPeaksGb).filter((v): v is number[] => v !== undefined);
   const maxOf = (pick: (p: MemoryPeak) => number | null): number | null => {
     const values = real.map(pick).filter((v): v is number => v !== null);
     return values.length > 0 ? Math.max(...values) : null;
@@ -340,6 +377,7 @@ export function mergePeaks(peaks: (MemoryPeak | null | undefined)[]): MemoryPeak
     samples: real.reduce((sum, p) => sum + p.samples, 0),
     hostPeakGb: maxOf((p) => p.hostPeakGb) as number,
     hostTotalGb: maxOf((p) => p.hostTotalGb) as number,
+    ...(each.length > 0 ? { hostPeaksGb: each[0]!.map((_, i) => Math.max(...each.map((v) => v[i] ?? 0))) } : {}),
     gpuPeakGb: maxOf((p) => p.gpuPeakGb),
     gpuTotalGb: maxOf((p) => p.gpuTotalGb),
     gpus: Math.max(...real.map((p) => p.gpus)),
@@ -360,7 +398,8 @@ function usedOf(used: number, total: number): string {
 
 /** One peak in words, for the log, the table and the sustained-streams sentence. */
 export function peakText(p: MemoryPeak): string {
-  const parts = [`host ${usedOf(p.hostPeakGb, p.hostTotalGb)}`];
+  const over = p.hostPeaksGb ? ` over ${p.hostPeaksGb.length} computers (${p.hostPeaksGb.map((v) => v.toFixed(1)).join(" + ")})` : "";
+  const parts = [`host ${usedOf(p.hostPeakGb, p.hostTotalGb)}${over}`];
   if (p.gpuPeakGb !== null && p.gpuTotalGb !== null) {
     parts.push(`GPU ${usedOf(p.gpuPeakGb, p.gpuTotalGb)}${p.gpus > 1 ? ` over ${p.gpus} cards` : ""}`);
   }
@@ -376,6 +415,8 @@ export function peakText(p: MemoryPeak): string {
 export interface MemoryLaneRef {
   laneId: string;
   label: string;
+  /** How many computers serve this machine's model together. Absent means one. */
+  computers?: number;
 }
 
 export interface MemoryHandlers {
@@ -385,8 +426,11 @@ export interface MemoryHandlers {
   onEnd: (reason: string) => void;
 }
 
-/** Starts one machine's loop and hands back the way to stop it. A seam, for tests. */
-export type StartMemory = (lane: MemoryLaneRef, handlers: MemoryHandlers) => () => void;
+/** Starts the loop on one of a machine's computers (0 is the one in its address) and hands back the way to stop it. A seam, for tests. */
+export type StartMemory = (lane: MemoryLaneRef, handlers: MemoryHandlers, computer: number) => () => void;
+
+/** How far apart two computers' samples may arrive and still count as one moment. Further, and there is no reading: part of a total is not the total. */
+const SAME_MOMENT_MS = 5000;
 
 export interface MemoryStatus {
   laneId: string;
@@ -403,6 +447,9 @@ export interface MemoryStatus {
  * The sweep takes a mark before a race and asks for the peaks since that mark
  * after it. Samples are stamped as they ARRIVE, on this machine's clock, so two
  * machines whose own clocks disagree are still read over the same window.
+ *
+ * One server can run across several computers. Each has its own loop, and a
+ * sample is kept once every one of them has been heard from.
  */
 export class MemoryWatch {
   readonly #lanes: MemoryLaneRef[];
@@ -418,32 +465,48 @@ export class MemoryWatch {
     this.#now = now;
     for (const lane of lanes) {
       this.#samples.set(lane.laneId, []);
-      const read = memoryLineReader(
-        (reading) => {
-          this.#samples.get(lane.laneId)!.push({ at: this.#now(), reading });
-          this.#wake();
-        },
-        (os) => {
-          this.#unreadable.set(lane.laneId, os);
-          this.#wake();
-        },
-      );
-      let stop: () => void = () => {};
-      try {
-        stop = start(lane, {
-          onLine: read,
-          onEnd: (reason) => {
-            this.#ended.set(lane.laneId, reason);
-            this.#stops.delete(lane.laneId);
+      const computers = Math.max(1, lane.computers ?? 1);
+      const latest: ({ at: number; reading: MemoryReading } | null)[] = Array.from({ length: computers }, () => null);
+      const which = (computer: number, why: string) => (computers > 1 ? `computer ${computer + 1} of ${computers}: ${why}` : why);
+      for (let computer = 0; computer < computers; computer++) {
+        const id = `${lane.laneId}/${computer}`;
+        let over = false;
+        const ended = (reason: string) => {
+          over = true;
+          if (!this.#ended.has(lane.laneId)) this.#ended.set(lane.laneId, which(computer, reason));
+        };
+        const read = memoryLineReader(
+          (reading) => {
+            const at = this.#now();
+            latest[computer] = { at, reading };
+            // The first computer sets the pace, so the samples stay as far apart as they are for one.
+            if (computer === 0 && latest.every((l) => l !== null && at - l.at <= SAME_MOMENT_MS)) {
+              this.#samples.get(lane.laneId)!.push({ at, reading: combineReadings(latest.map((l) => l!.reading)) });
+            }
             this.#wake();
           },
-        });
-      } catch (err) {
-        this.#ended.set(lane.laneId, err instanceof Error ? err.message : String(err));
-        continue;
+          (os) => {
+            this.#unreadable.set(lane.laneId, os);
+            this.#wake();
+          },
+        );
+        let stop: () => void = () => {};
+        try {
+          stop = start(lane, {
+            onLine: read,
+            onEnd: (reason) => {
+              ended(reason);
+              this.#stops.delete(id);
+              this.#wake();
+            },
+          }, computer);
+        } catch (err) {
+          ended(err instanceof Error ? err.message : String(err));
+          continue;
+        }
+        if (!over) this.#stops.set(id, stop);
+        else stop();
       }
-      if (!this.#ended.has(lane.laneId)) this.#stops.set(lane.laneId, stop);
-      else stop();
     }
   }
 
@@ -637,14 +700,27 @@ export function startMemoryStream(
   };
 }
 
+/** The other computers a machine's model runs on, as where to read each. One that names no user or port is reached as the first is. */
+export function otherTargetsFor(lane: Pick<LaneConfig, "ssh" | "alsoWatch">): MemoryTarget[] {
+  return (lane.alsoWatch ?? []).map((c) => {
+    const target: SshTarget = { host: c.host, binDir: "~", port: 0 };
+    const user = c.user ?? lane.ssh?.user;
+    const sshPort = c.sshPort ?? lane.ssh?.sshPort;
+    if (user !== undefined) target.user = user;
+    if (sshPort !== undefined) target.sshPort = sshPort;
+    return { kind: "ssh", target };
+  });
+}
+
 /** A watch over the picked lanes of a race config, with real processes. */
-export function watchMemory(lanes: Pick<LaneConfig, "label" | "baseUrl" | "ssh">[], laneIds: string[]): MemoryWatch {
+export function watchMemory(lanes: Pick<LaneConfig, "label" | "baseUrl" | "ssh" | "alsoWatch">[], laneIds: string[]): MemoryWatch {
   const byId = new Map(lanes.map((lane, i) => [`lane-${i}`, lane]));
-  const picked = laneIds.filter((id) => byId.has(id)).map((laneId) => ({ laneId, label: byId.get(laneId)!.label }));
-  return new MemoryWatch(picked, (ref, handlers) => {
+  const picked = laneIds.filter((id) => byId.has(id)).map((laneId) => ({ laneId, label: byId.get(laneId)!.label, computers: 1 + (byId.get(laneId)!.alsoWatch?.length ?? 0) }));
+  return new MemoryWatch(picked, (ref, handlers, computer) => {
     let where: MemoryTarget;
     try {
-      where = memoryTargetFor(byId.get(ref.laneId)!);
+      const lane = byId.get(ref.laneId)!;
+      where = computer === 0 ? memoryTargetFor(lane) : otherTargetsFor(lane)[computer - 1]!;
     } catch {
       throw new Error("its address or ssh settings could not be read");
     }
