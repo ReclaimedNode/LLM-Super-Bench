@@ -22,6 +22,8 @@ export interface EditedLane {
   notes?: string;
   /** Engine name typed in, for servers that cannot be asked. Empty clears it. */
   engine?: string;
+  /** How the model is compressed, typed in. Text sets it, empty clears it, absent keeps what was saved. */
+  quant?: string;
   /** Measured average watts. A number sets it, null clears it, absent keeps what was saved. */
   watts?: number | null;
   /** Streams the machine runs at once. A number sets it, null clears it (the machine is asked), absent keeps what was saved. */
@@ -53,6 +55,8 @@ export function parseEditedLanes(body: unknown): { ok: true; lanes: EditedLane[]
     if (notes.length > 300) return { ok: false, error: `${label}'s notes are longer than 300 characters.` };
     const engine = typeof row.engine === "string" ? row.engine.trim() : "";
     if (engine.length > 40) return { ok: false, error: `${label}'s engine name is longer than 40 characters.` };
+    const quant = typeof row.quant === "string" ? row.quant.trim() : undefined;
+    if (quant !== undefined && quant.length > 60) return { ok: false, error: `${label}'s compression is longer than 60 characters.` };
     let watts: number | null | undefined;
     if (row.watts === null || row.watts === "") watts = null;
     else if (row.watts !== undefined) {
@@ -71,7 +75,7 @@ export function parseEditedLanes(body: unknown): { ok: true; lanes: EditedLane[]
       }
       slots = n;
     }
-    lanes.push({ label, baseUrl, ...(notes ? { notes } : {}), ...(engine ? { engine } : {}), ...(watts !== undefined ? { watts } : {}), ...(slots !== undefined ? { slots } : {}) });
+    lanes.push({ label, baseUrl, ...(notes ? { notes } : {}), ...(engine ? { engine } : {}), ...(quant !== undefined ? { quant } : {}), ...(watts !== undefined ? { watts } : {}), ...(slots !== undefined ? { slots } : {}) });
   }
   return { ok: true, lanes };
 }
@@ -93,11 +97,15 @@ export function mergeLanes(existing: LaneConfig[], edited: EditedLane[], modelId
       if (before.watts !== undefined && e.watts === undefined) kept.watts = before.watts;
       if (before.extraBody) kept.extraBody = before.extraBody;
       if (before.ssh) kept.ssh = before.ssh;
+      // Compression is only still right if it is the same model.
+      if (before.alsoWatch) kept.alsoWatch = before.alsoWatch;
+      if (before.quant && e.quant === undefined && before.model === modelId) kept.quant = before.quant;
     }
     if (kept.displayModel === "") delete kept.displayModel;
     if (typeof e.slots === "number") kept.slots = e.slots;
     if (e.notes) kept.notes = e.notes;
     if (e.engine) kept.engine = e.engine;
+    if (e.quant) kept.quant = e.quant;
     if (typeof e.watts === "number") kept.watts = e.watts;
     return kept;
   });

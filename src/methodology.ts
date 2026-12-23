@@ -159,7 +159,7 @@ export function commandFor(step: Step, names: { machine: string; router?: string
   return step.command.includes("{router}") && names.routerModel ? [...args, "--router-model", names.routerModel] : args;
 }
 
-/** Requests the server is already working on, from vLLM's /metrics or llama-server's /slots. Null when it does not say. */
+/** Requests the server is already working on, from vLLM's or TensorFold's /metrics or llama-server's /slots. Null when it does not say. */
 export async function busyCount(lane: Pick<LaneConfig, "baseUrl" | "apiKey">, fetchImpl: typeof fetch = fetch): Promise<number | null> {
   const headers: Record<string, string> = lane.apiKey ? { Authorization: `Bearer ${lane.apiKey}` } : {};
   const get = async (path: string) => {
@@ -170,7 +170,7 @@ export async function busyCount(lane: Pick<LaneConfig, "baseUrl" | "apiKey">, fe
       return null;
     }
   };
-  const found = [...((await get("/metrics")) ?? "").matchAll(/^vllm:num_requests_(?:running|waiting)(?:\{[^}]*\})?\s+([\d.]+)/gm)];
+  const found = [...((await get("/metrics")) ?? "").matchAll(/^(?:vllm:num_requests|tensorfold:requests)_(?:running|waiting)(?:\{[^}]*\})?\s+([\d.]+)/gm)];
   if (found.length > 0) return found.reduce((n, m) => n + Number(m[1]), 0);
   try {
     const slots = JSON.parse((await get("/slots")) ?? "null") as unknown;

@@ -43,6 +43,11 @@ export interface LaneConfig {
    */
   engine?: string;
   /**
+   * How the model is compressed ("EXL3 2.92 bpw", "MLX 4-bit" ...). Read from the server or the file's name where
+   * they say; type it here where they do not. What is typed wins. Saved with the results.
+   */
+  quant?: string;
+  /**
    * Average watts this machine drew under load, measured by you (a wall meter, a smart plug). Used only
    * to chart speed per watt; the tool does not measure power itself.
    */
@@ -52,6 +57,12 @@ export interface LaneConfig {
    * Every part is optional: the host defaults to the one in `baseUrl`, the user and port to ssh's own.
    */
   ssh?: { host?: string; user?: string; sshPort?: number; binDir?: string };
+  /**
+   * The other computers this server runs across, such as the second of two linked DGX Sparks. The one in `baseUrl` is
+   * always read; these are read with it, and memory and power are given for all of them together. The user and port
+   * default to the ones in `ssh`.
+   */
+  alsoWatch?: { host: string; user?: string; sshPort?: number }[];
 }
 
 export interface RaceConfig {

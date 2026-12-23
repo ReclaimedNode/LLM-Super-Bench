@@ -81,7 +81,7 @@ describe("agent conversation", () => {
   const sample = (pass: "cached" | "cold", turn: number, firstWordSec: number | null) => ({ laneId: "lane-0", pass, repeat: 1, agent: 0, turn, firstWordSec, promptTokens: 100, cachedTokens: 90, speed: 10, error: firstWordSec === null ? "down" : null });
   const of = (cached: (number | null)[], cold: number[]) => agentResult([{ laneId: "lane-0", label: "A" }], [...cached.map((v, i) => sample("cached", i + 1, v)), ...cold.map((v, i) => sample("cold", i + 1, v))], args, true);
   test("what the cache saved, turn 1 left out because it is cold either way", () => {
-    expect(of([9, 1, 1], [9, 4, 6]).summary).toEqual(["A: over turns 2 to 3 an agent waits 2.0s for first words with the cache, and 10.0s without it. The cache saves 80%."]);
+    expect(of([9, 1, 1], [9, 4, 6]).summary).toEqual(["A: over turns 2 to 3 an agent waits 2.0s in total for first words with the cache, and 10.0s in total without it. The cache saves 80%."]);
   });
   test("a cache that does nothing is said", () => {
     expect(of([9, 4, 6], [9, 4, 6]).summary[0]).toContain("made little difference");

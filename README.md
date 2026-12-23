@@ -471,7 +471,7 @@ and runs a small read-only loop there. Nothing is installed and nothing is writt
 
 | Machine | Host memory | GPU memory |
 |---|---|---|
-| Linux | `/proc/meminfo`: MemTotal minus MemAvailable | `nvidia-smi`, summed over the cards. Blank without it |
+| Linux | `/proc/meminfo`: MemTotal minus MemAvailable | `nvidia-smi`, summed over the cards. Blank without it, and on a machine whose GPU uses the computer's memory (a DGX Spark), where power and temperature still come from it |
 | macOS | `vm_stat`: active + wired + compressor pages | Blank: on Apple silicon GPU memory is host memory. Power and temperature still come from macmon |
 
 The same samples carry what the GPUs drew (watts, every card together), the hottest card, and on NVIDIA whether the
@@ -485,6 +485,10 @@ What it needs, and what happens without it:
 - **ssh with a key**, from the computer running the tool to each machine, with no password prompt (`ssh <host> true`
   should just return). The host is the one in the machine's address. To use another host name, user or port, put
   `"ssh": { "host": "studio.local", "user": "bench", "sshPort": 22 }` on the machine in `race.config.json`.
+- **One server across several computers**, such as two linked DGX Sparks: name the others on the machine in
+  `race.config.json`, `"alsoWatch": [{ "host": "192.168.1.51" }]`. The user and port are the ones in `ssh` unless given
+  there. Memory is then all of them together with each one's own peak beside it, and power is their total. When one of
+  them stops answering the reading is blank: part of a total is not the total.
 - A machine that cannot be reached, or runs something other than Linux or macOS, is named in the log with the reason,
   its memory columns are left blank, and **the sweep runs exactly as it would have**. A blank is never a zero.
 - A machine at this computer's own address (`localhost`) is sampled directly, with no ssh.
@@ -592,7 +596,7 @@ server swap models mid-race.
 
 Strata listens on `127.0.0.1` by default. To race it from another computer, start it with `--host 0.0.0.0 --api-key <secret>` and put the same key as `"apiKey"` on its lane in `race.config.json`.
 
-A server that is not on the list (TensorFold, MLX-LM, LocalAI and others) still races. Type its name into **Engine** under MANAGE MACHINES, or set `"engine": "TensorFold"` on its lane in `race.config.json`; a typed name always wins over a detected one. Use **Notes** for how it was started.
+A server that is not on the list (TensorFold, MLX-LM, LocalAI and others) still races. Type its name into **Engine** under MANAGE MACHINES, or set `"engine": "TensorFold"` on its lane in `race.config.json`; a typed name always wins over a detected one. Use **Notes** for how it was started. **Compression** works the same way for a server that does not say how its model is quantized (`"quant": "EXL3 2.92 bpw"`).
 
 THINKING LOW and OFF send each engine the switch it reads: `chat_template_kwargs` for most, `reasoning_effort` for Ollama and Strata. A lane's own `extraBody` always wins, so any engine's own switch can be set there.
 

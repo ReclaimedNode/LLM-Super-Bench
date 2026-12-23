@@ -124,6 +124,12 @@ export function validateConfig(raw: unknown): RaceConfig {
       }
       if (lane.engine.trim() !== "") out.engine = lane.engine.trim();
     }
+    if (lane.quant !== undefined) {
+      if (typeof lane.quant !== "string" || lane.quant.length > 60) {
+        fail(`lane ${i} \`quant\` must be a name of at most 60 characters, such as "EXL3 2.92 bpw"`);
+      }
+      if (lane.quant.trim() !== "") out.quant = lane.quant.trim();
+    }
     if (typeof lane.ssh === "object" && lane.ssh !== null && !Array.isArray(lane.ssh)) {
       // Kept as written. Each value is checked again where it is used: nothing reaches a remote shell unchecked.
       const raw = lane.ssh as Record<string, unknown>;
@@ -133,6 +139,20 @@ export function validateConfig(raw: unknown): RaceConfig {
       if (typeof raw.binDir === "string" && raw.binDir !== "") ssh.binDir = raw.binDir;
       if (typeof raw.sshPort === "number" && Number.isInteger(raw.sshPort) && raw.sshPort >= 1 && raw.sshPort <= 65535) ssh.sshPort = raw.sshPort;
       if (Object.keys(ssh).length > 0) out.ssh = ssh;
+    }
+    if (lane.alsoWatch !== undefined) {
+      if (!Array.isArray(lane.alsoWatch) || lane.alsoWatch.length > 15) {
+        fail(`lane ${i} \`alsoWatch\` must be a list of at most 15 computers, such as [{ "host": "192.168.1.51" }]`);
+      }
+      const others = (lane.alsoWatch as unknown[]).map((entry) => {
+        const c = (typeof entry === "object" && entry !== null ? entry : {}) as Record<string, unknown>;
+        if (typeof c.host !== "string" || c.host === "") fail(`lane ${i} \`alsoWatch\` needs a \`host\` for each computer`);
+        const other: NonNullable<LaneConfig["alsoWatch"]>[number] = { host: c.host as string };
+        if (typeof c.user === "string" && c.user !== "") other.user = c.user;
+        if (typeof c.sshPort === "number" && Number.isInteger(c.sshPort) && c.sshPort >= 1 && c.sshPort <= 65535) other.sshPort = c.sshPort;
+        return other;
+      });
+      if (others.length > 0) out.alsoWatch = others;
     }
     return out;
   });

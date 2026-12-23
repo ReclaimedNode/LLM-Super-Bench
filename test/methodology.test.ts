@@ -78,6 +78,8 @@ describe("getting ready", () => {
     expect(await busyCount(lane, answer({ "/metrics": 'vllm:num_requests_running{engine="0",model_name="m"} 2.0\nvllm:num_requests_waiting{engine="0"} 1.0\n' }))).toBe(3);
     expect(await busyCount(lane, answer({ "/metrics": "vllm:num_requests_running 0\n" }))).toBe(0);
     expect(await busyCount(lane, answer({ "/slots": '[{"is_processing":true},{"is_processing":false}]' }))).toBe(1);
+    expect(await busyCount(lane, answer({ "/metrics": "# TYPE tensorfold:requests_running gauge\ntensorfold:requests_running 4\ntensorfold:requests_waiting 12\ntensorfold:generation_tokens_running 478\n" }))).toBe(16);
+    expect(await busyCount(lane, answer({ "/metrics": "tensorfold:requests_running 0\ntensorfold:requests_waiting 0\n" }))).toBe(0);
     expect(await busyCount(lane, answer({}))).toBeNull();
   });
   test("what is missing is named with how to get it", () => {
