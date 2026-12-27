@@ -34,6 +34,8 @@ import type { RaceConfig } from "../types.ts";
 import { DEFAULT_LONGCTX_SIZES, LONGCTX_SIZES, QUALITY_SUITE_IDS, SUITES, isSuiteId, loadSuite, sciCodeDataReady } from "./suites.ts";
 import { resolveJudge } from "./judge.ts";
 import type { JudgeConfig } from "./judge.ts";
+import { watchOrbStack } from "./orbstack.ts";
+import type { OrbStackWatch } from "./orbstack.ts";
 import { SANDBOX_IMAGE, dockerSandbox } from "./scicode.ts";
 import type { Suite, SuiteId } from "./suites.ts";
 import { runQuality } from "./runner.ts";
@@ -357,7 +359,12 @@ export function parseResume(argv: string[]): { resume: false } | { resume: true;
 
 const RESULTS_DIR = resolve(PROJECT_ROOT, "results");
 
-async function main(): Promise<number> {
+/** What the test started that has to be closed again, however it ends. */
+interface Started {
+  orbstack?: OrbStackWatch;
+}
+
+async function main(started: Started): Promise<number> {
   let argv = process.argv.slice(2);
   const asksResume = parseResume(argv);
   if ("error" in asksResume) {
@@ -403,6 +410,7 @@ async function main(): Promise<number> {
       console.error(data.error);
       return 1;
     }
+    started.orbstack = await watchOrbStack({ docker: args.docker });
     const ready = await ensureSandboxImage(args.docker);
     if (!ready.ok) {
       console.error(ready.error);
@@ -527,4 +535,14 @@ async function main(): Promise<number> {
   return results.every((r) => r.answered > 0) ? 0 : 1;
 }
 
-if (import.meta.main) process.exit(await main());
+if (import.meta.main) {
+  const started: Started = {};
+  let code = 1;
+  try {
+    code = await main(started);
+  } catch (e) {
+    console.error(e);
+  }
+  await started.orbstack?.release();
+  process.exit(code);
+}

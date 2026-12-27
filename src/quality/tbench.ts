@@ -28,6 +28,7 @@ import { toolInfo } from "../toolinfo.ts";
 import type { LaneConfig, RaceConfig } from "../types.ts";
 import { buildQualityFile, formatTable } from "./cli.ts";
 import type { QualityFile } from "./cli.ts";
+import { watchOrbStack } from "./orbstack.ts";
 import { summarize } from "./runner.ts";
 import type { MachineQuality, QuestionOutcome } from "./runner.ts";
 import { SUITES } from "./suites.ts";
@@ -298,14 +299,40 @@ async function main(): Promise<number> {
   }
   await setupFor(served, picked.ids).catch(() => null);
   const trials: Trial[][] = [];
-  // One machine at a time: every task already runs its own containers, and two agents at once on one computer would slow both.
-  for (const p of plans) {
-    console.log(`\n=== ${p.lane.label} (${new Date().toLocaleTimeString()})`);
-    const env = { ...process.env, OPENAI_API_KEY: p.lane.apiKey ?? process.env.OPENAI_API_KEY ?? "local" };
-    const code = await Bun.spawn(p.cmd, { stdout: "inherit", stderr: "inherit", env }).exited;
-    const found = await readJob(join(jobsDir, p.jobName)).catch(() => [] as Trial[]);
-    if (code !== 0) console.error(`Harbor exited with status ${code} for ${p.lane.label}; reading the trials it finished.`);
-    trials.push(found);
+  // Stopping waits for Harbor to end, so what it started can be closed. Ctrl-C reaches Harbor by itself; SIGTERM
+  // (the page's STOP) has to be passed on. A second one ends this at once.
+  let child: ReturnType<typeof Bun.spawn> | null = null;
+  let stopped = false;
+  const onSignal = (signal: NodeJS.Signals) => {
+    if (stopped) process.exit(130);
+    stopped = true;
+    if (signal === "SIGTERM") child?.kill("SIGTERM");
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  const orbstack = await watchOrbStack();
+  try {
+    // One machine at a time: every task already runs its own containers, and two agents at once on one computer would slow both.
+    for (const p of plans) {
+      if (stopped) break;
+      console.log(`\n=== ${p.lane.label} (${new Date().toLocaleTimeString()})`);
+      const env = { ...process.env, OPENAI_API_KEY: p.lane.apiKey ?? process.env.OPENAI_API_KEY ?? "local" };
+      child = Bun.spawn(p.cmd, { stdout: "inherit", stderr: "inherit", env });
+      const code = await child.exited;
+      child = null;
+      if (stopped) break;
+      const found = await readJob(join(jobsDir, p.jobName)).catch(() => [] as Trial[]);
+      if (code !== 0) console.error(`Harbor exited with status ${code} for ${p.lane.label}; reading the trials it finished.`);
+      trials.push(found);
+    }
+  } finally {
+    await orbstack.release();
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+  if (stopped) {
+    console.log("\nStopped, and nothing was saved. Trials that finished are in results/tbench/. To save them:  bun run tbench import --job \"<machine>=<job folder>\"");
+    return 130;
   }
   if (trials.every((t) => t.length === 0)) {
     console.error("No trial finished on any machine, so nothing was saved.");

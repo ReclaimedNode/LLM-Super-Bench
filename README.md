@@ -762,6 +762,10 @@ and a read-only disk, for at most `--sandbox-timeout` seconds (600). The table s
 passed) and **STEPS RIGHT**; each step's pass or failure reason is in the results file. `--background` gives the model
 each step's scientific background, the authors' easier setting. See `quality/scicode/NOTICE.md`.
 
+On a Mac with **OrbStack**, the test's first Docker command starts it. If it was not running before, `scicode` and
+`tbench` close it again when they end, unless a container, a Linux machine or another of these tests is still using it.
+OrbStack that was already open stays open.
+
 ### Agent work in a terminal: `bun run tbench`
 
 ```bash
