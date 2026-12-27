@@ -34,7 +34,7 @@ import type { RaceConfig } from "../types.ts";
 import { DEFAULT_LONGCTX_SIZES, LONGCTX_SIZES, QUALITY_SUITE_IDS, SUITES, isSuiteId, loadSuite, sciCodeDataReady } from "./suites.ts";
 import { resolveJudge } from "./judge.ts";
 import type { JudgeConfig } from "./judge.ts";
-import { watchOrbStack } from "./orbstack.ts";
+import { openOrbStack } from "./orbstack.ts";
 import type { OrbStackWatch } from "./orbstack.ts";
 import { SANDBOX_IMAGE, dockerSandbox } from "./scicode.ts";
 import type { Suite, SuiteId } from "./suites.ts";
@@ -410,7 +410,7 @@ async function main(started: Started): Promise<number> {
       console.error(data.error);
       return 1;
     }
-    started.orbstack = await watchOrbStack({ docker: args.docker });
+    started.orbstack = await openOrbStack({ docker: args.docker });
     const ready = await ensureSandboxImage(args.docker);
     if (!ready.ok) {
       console.error(ready.error);

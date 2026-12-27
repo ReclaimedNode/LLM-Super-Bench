@@ -1,11 +1,10 @@
 /**
- * On a Mac, the first `docker` command starts OrbStack, and nothing closes it again: it was found still
- * open a day after a SciCode run, holding memory. So a test that uses Docker notes whether OrbStack was
- * running before it began, and closes it at the end only when all of these hold:
- *   - it was not running before the test (something you had open stays open);
- *   - the docker command really is OrbStack's (not Docker Desktop's, or podman);
+ * On a Mac, Docker is often OrbStack, and `docker` cannot answer until OrbStack is open: it does not open by
+ * itself. So a test that uses Docker opens it when it is closed, and closes it again at the end, since left
+ * open it holds memory for days. It is closed only when all of these hold:
+ *   - this test opened it (something you had open stays open);
  *   - no container and no Linux machine is running in it, and no other test here is using it.
- * Anything it cannot find out counts as a reason to leave OrbStack alone. Images and the build cache are kept.
+ * Anything it cannot find out counts as a reason to leave OrbStack open. Images and the build cache are kept.
  */
 
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
@@ -41,6 +40,8 @@ export interface OrbStackOptions {
   pid?: number;
   alive?: (pid: number) => boolean;
   log?: (line: string) => void;
+  /** How long to wait for Docker to answer once it is opened. */
+  startMs?: number;
   /** How long to wait for it to close, and between looks. */
   waitMs?: number;
   pollMs?: number;
@@ -60,8 +61,8 @@ const isAlive = (pid: number): boolean => {
   }
 };
 
-/** Call before the test's first docker command: asking docker anything is what starts OrbStack. */
-export async function watchOrbStack(o: OrbStackOptions = {}): Promise<OrbStackWatch> {
+/** Call before the test's first docker command. Opens OrbStack when Docker is OrbStack's and it is closed. */
+export async function openOrbStack(o: OrbStackOptions = {}): Promise<OrbStackWatch> {
   const nothing: OrbStackWatch = { release: async () => "nothing to do" };
   const docker = o.docker ?? "docker";
   if ((o.platform ?? process.platform) !== "darwin" || basename(docker) !== "docker") return nothing;
@@ -72,9 +73,9 @@ export async function watchOrbStack(o: OrbStackOptions = {}): Promise<OrbStackWa
   const claims = o.claimsDir ?? join(tmpdir(), "llm-super-bench-orbstack");
   const claim = join(claims, String(pid));
 
-  // pgrep only reads the process list, so it does not start OrbStack as `docker` and `orb` would. 0: found, 1: none.
+  // The app or its engine. pgrep only reads the process list, where `orb` could open it. 0: found, 1: none.
   const running = async (): Promise<boolean | null> => {
-    const { code } = await go(["pgrep", "-f", "/OrbStack.app/Contents/"]);
+    const { code } = await go(["pgrep", "-f", "/OrbStack\\.app/Contents/(MacOS/OrbStack|Frameworks/OrbStack Helper)"]);
     return code === 0 ? true : code === 1 ? false : null;
   };
 
@@ -84,7 +85,19 @@ export async function watchOrbStack(o: OrbStackOptions = {}): Promise<OrbStackWa
   } catch {
     return nothing;
   }
-  const before = await running();
+
+  let opened = false;
+  if ((await running()) === false) {
+    // The address docker would use, which it can say with nothing running. Docker Desktop's or a remote one is not ours to open.
+    const host = await go([docker, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]);
+    if (host.code === 0 && /[/.]orbstack\//i.test(host.out)) {
+      log("Opening OrbStack, which this test needs for Docker. It is closed again at the end.");
+      opened = (await go(["orb", "start"], 60_000)).code === 0;
+      const until = Date.now() + (o.startMs ?? 60_000);
+      while (opened && (await go([docker, "info"])).code !== 0 && Date.now() < until) await Bun.sleep(o.pollMs ?? 500);
+      if (!opened) log("OrbStack could not be opened. Open it yourself, then run this again.");
+    }
+  }
 
   const othersUsingIt = async (): Promise<boolean> => {
     for (const name of await readdir(claims)) {
@@ -124,24 +137,20 @@ export async function watchOrbStack(o: OrbStackOptions = {}): Promise<OrbStackWa
       released = true;
       try {
         await rm(claim, { force: true });
-        if (before !== false || (await running()) !== true) return "nothing to do";
-        const info = await go([docker, "info", "--format", "{{.OperatingSystem}}"]);
-        if (info.code !== 0 || !/orbstack/i.test(info.out)) return "nothing to do";
+        if (!opened || (await running()) === false) return "nothing to do";
         const why = await inUse();
         if (why !== null) {
-          log(`This test started OrbStack, but left it open: ${why}.`);
+          log(`This test opened OrbStack, but left it open: ${why}.`);
           return "left open";
         }
-        await go(["osascript", "-e", 'quit app "OrbStack"']);
-        // The engine can run with no app to quit; `orb stop` ends that one.
+        await go(["orb", "stop"], 60_000);
+        // That ends the engine. The app, with its menu, can stay open without it.
+        if ((await running()) !== false) await go(["osascript", "-e", 'quit app "OrbStack"']);
         if (!(await closed())) {
-          await go(["orb", "stop"], 30_000);
-          if (!(await closed())) {
-            log("This test started OrbStack and could not close it. Quit it from its menu when you are done.");
-            return "left open";
-          }
+          log("This test opened OrbStack and could not close it. Quit it from its menu when you are done.");
+          return "left open";
         }
-        log("Closed OrbStack, which this test had started.");
+        log("Closed OrbStack, which this test had opened.");
         return "closed";
       } catch {
         return "left open";

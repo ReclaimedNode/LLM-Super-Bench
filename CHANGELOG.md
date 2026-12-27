@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- **OrbStack is closed again** after `scicode` and `tbench` when the test was what started it. It stays open if it was
-  open before, or if a container, a Linux machine or another of these tests is using it. No prompt or setting changed.
+- **OrbStack is opened for `scicode` and `tbench`** when it is closed, where they stopped with "failed to connect to the
+  docker API", and closed again when they end. It stays open if it was open before, or if a container, a Linux machine or
+  another of these tests is using it. No prompt or setting changed.
 - Stopping `tbench` passes the stop on to Harbor and waits for it, where Harbor could be left running.
 - **GPU power and heat on a DGX Spark** are read. Its GPU shares the computer's memory and answers `[N/A]` for its own,
   and the whole line was dropped for it.

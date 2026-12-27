@@ -28,7 +28,7 @@ import { toolInfo } from "../toolinfo.ts";
 import type { LaneConfig, RaceConfig } from "../types.ts";
 import { buildQualityFile, formatTable } from "./cli.ts";
 import type { QualityFile } from "./cli.ts";
-import { watchOrbStack } from "./orbstack.ts";
+import { openOrbStack } from "./orbstack.ts";
 import { summarize } from "./runner.ts";
 import type { MachineQuality, QuestionOutcome } from "./runner.ts";
 import { SUITES } from "./suites.ts";
@@ -310,7 +310,7 @@ async function main(): Promise<number> {
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  const orbstack = await watchOrbStack();
+  const orbstack = await openOrbStack();
   try {
     // One machine at a time: every task already runs its own containers, and two agents at once on one computer would slow both.
     for (const p of plans) {
